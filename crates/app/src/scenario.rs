@@ -24,6 +24,8 @@ const TOP_TEXT: f32 = 52.0;
 const PANEL_PART: f32 = 0.22;
 const SMALLEST_PANEL: f32 = 140.0;
 
+/// Enough for all of the measured defence, whatever the game starts with.
+const MEASURED_MONEY: u32 = 3000;
 /// Half the side of the zone of the measured battle, which covers 17% of the arena.
 const MEASURED_HALF_SIDE: f32 = 206.0;
 /// Its middle is this far from the middle of the arena.
@@ -52,7 +54,13 @@ pub fn new_plan(ground: &Arc<Ground>, seed: u64) -> Plan {
 /// three of the gates. The fourth is left open, otherwise the outbreak is put down before the
 /// measurement starts.
 pub fn measured_plan(ground: &Arc<Ground>, seed: u64) -> Plan {
-    let mut plan = new_plan(ground, seed);
+    let residents = ground.settle(WAVES[0].residents(), seed);
+    let mut plan = Plan::with_money(
+        ground.clone(),
+        residents,
+        Default::default(),
+        MEASURED_MONEY,
+    );
     let middle = ground.arena().center + MEASURED_SHIFT;
     let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
         .map(|corner| middle + Vec2::from(corner) * MEASURED_HALF_SIDE);

@@ -15,7 +15,7 @@ use crate::walk_map::WalkMap;
 const PIECE_LENGTH: f32 = 6.0;
 const THICKNESS: f32 = 2.0;
 /// How long one zombie needs to break a piece, in seconds. Ten zombies need a tenth of it.
-pub static WALL_STRENGTH: Knob = Knob::new(120.0);
+pub static WALL_STRENGTH: Knob = Knob::new(160.0);
 /// The part of it that a gate has.
 const GATE_STRENGTH: f32 = 0.75;
 

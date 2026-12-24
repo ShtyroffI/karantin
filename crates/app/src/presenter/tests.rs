@@ -12,6 +12,11 @@ use crate::hud::HudButton;
 use crate::session::tests::{at, draw_zone, over, report, session};
 use crate::test_city::{self, LARGE, SMALL};
 
+/// What a tip says about the range from a house of 10 m.
+fn reach(kind: TroopKind) -> String {
+    format!("бьёт на {} м", kind.range(10.0).end())
+}
+
 #[test]
 fn the_tip_of_a_troop_tool_tells_the_price_or_why_not() {
     let mut session = session();
@@ -19,8 +24,11 @@ fn the_tip_of_a_troop_tool_tells_the_price_or_why_not() {
 
     let allowed = over(LARGE);
     assert_eq!(
-        tip(&session, &allowed).as_deref(),
-        Some("Гарнизон, 8 бойцов, $120, бьёт на 88 м")
+        tip(&session, &allowed),
+        Some(format!(
+            "Гарнизон, 8 бойцов, $120, {}",
+            reach(TroopKind::Garrison)
+        ))
     );
     assert_eq!(
         paints(&session, Some(&allowed)),
@@ -152,7 +160,6 @@ fn every_outline_of_a_garrison_shows_the_range_of_its_house() {
     session.key(KeyCode::Digit1);
     // The house is 10 m high.
     let farthest = *TroopKind::Garrison.range(10.0).end();
-    assert_eq!(farthest, 88.0);
 
     assert_one_outline(&session, Some(&over(LARGE)), farthest);
     session.click(&over(LARGE));
@@ -284,7 +291,10 @@ fn in_battle_a_house_tells_what_its_troop_has_left_with_a_tool_and_without() {
         supply: crates(3, 5),
         ..Stationed::full(TroopKind::Garrison, LARGE)
     }]);
-    let expected = Some("Гарнизон, 8 бойцов, патроны 60%, бьёт на 88 м".to_string());
+    let expected = Some(format!(
+        "Гарнизон, 8 бойцов, патроны 60%, {}",
+        reach(TroopKind::Garrison)
+    ));
 
     assert_eq!(tip(&session, &over(LARGE)), expected);
     session.button(HudButton::OpenTroops);
@@ -482,8 +492,11 @@ fn worn_things_tell_their_price_and_look_worn() {
         Some("Стена, прочность 40%, починить $4")
     );
     assert_eq!(
-        tip(&session, &over(LARGE)).as_deref(),
-        Some("Турель, без патронов, бьёт на 68 м, пополнить $75")
+        tip(&session, &over(LARGE)),
+        Some(format!(
+            "Турель, без патронов, {}, пополнить $75",
+            reach(TroopKind::Turret)
+        ))
     );
     let [wall] = barriers(&session, None)[..] else {
         panic!("expected one piece");
@@ -520,7 +533,10 @@ fn a_mending_dearer_than_the_money_left_says_so() {
         Some("Стена, прочность 40%, починить $4, не хватает денег")
     );
     assert_eq!(
-        tip(&session, &over(LARGE)).as_deref(),
-        Some("Турель, без патронов, бьёт на 68 м, пополнить $75, не хватает денег")
+        tip(&session, &over(LARGE)),
+        Some(format!(
+            "Турель, без патронов, {}, пополнить $75, не хватает денег",
+            reach(TroopKind::Turret)
+        ))
     );
 }

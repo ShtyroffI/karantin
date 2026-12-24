@@ -389,8 +389,11 @@ fn an_outbreak_keeps_away_from_the_zones() {
             crowd.step();
         }
         let is_bitten = |person: &&Person| person.health == Health::Bitten;
-        let first = crowd.people().iter().find(is_bitten).unwrap();
-        assert!(crowd.distance_from_zones(first.ground()) > OUTBREAK_DISTANCE * 0.8);
+        // The chosen one is this far, the neighbours may stand nearer.
+        let mut bitten = crowd.people().iter().filter(is_bitten);
+        let is_far =
+            |person: &Person| crowd.distance_from_zones(person.ground()) > OUTBREAK_DISTANCE * 0.95;
+        assert!(bitten.any(is_far), "seed {seed}");
     }
 }
 

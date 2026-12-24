@@ -197,5 +197,8 @@ fn the_battle_has_the_outbreaks_of_its_wave() {
     }
 
     assert_eq!(session.wave().outbreaks, 2);
-    assert_eq!(crowd.census().bitten, 2 * 5);
+    assert_eq!(
+        crowd.census().bitten,
+        2 * sim::crowd::FIRST_INFECTED.get() as usize
+    );
 }

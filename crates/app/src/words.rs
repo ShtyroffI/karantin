@@ -173,8 +173,12 @@ mod tests {
     #[test]
     fn a_shooter_tells_how_far_it_reaches_from_its_house() {
         let told = |kind| with_range("Войско".to_string(), kind, 29.0);
+        let farthest = TroopKind::Garrison.range(29.0).end().round();
 
-        assert_eq!(told(TroopKind::Garrison), "Войско, бьёт на 126 м");
+        assert_eq!(
+            told(TroopKind::Garrison),
+            format!("Войско, бьёт на {farthest} м")
+        );
         assert_eq!(told(TroopKind::Mortar), "Войско, бьёт на 100-500 м");
         assert_eq!(told(TroopKind::Depot), "Войско");
     }

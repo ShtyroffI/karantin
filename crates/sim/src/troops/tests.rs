@@ -157,7 +157,9 @@ fn shots_before_the_first_pause(shots: &[usize]) -> usize {
 }
 
 /// Fires a magazine, is silent while reloading, and fires again.
-fn check_magazine(kind: TroopKind, size: usize, seconds_to_empty: f32, reload: f32) {
+fn check_magazine(kind: TroopKind, fighters: usize, shots: usize, reload: f32) {
+    let size = fighters * shots;
+    let seconds_to_empty = shots as f32 / kind.shots_per_second().get() + 2.0 * STEP;
     let mut battle = besieged(kind);
     let first = battle.fight(seconds_to_empty);
     assert_eq!(first.iter().sum::<usize>(), size);
@@ -171,18 +173,19 @@ fn check_magazine(kind: TroopKind, size: usize, seconds_to_empty: f32, reload: f
 
 #[test]
 fn a_garrison_reloads_after_eight_shots_of_each_fighter() {
-    check_magazine(TroopKind::Garrison, 64, 16.0, 6.0);
+    check_magazine(TroopKind::Garrison, 8, 8, 6.0);
 }
 
 #[test]
 fn a_turret_changes_its_belt_after_a_hundred_shots() {
-    check_magazine(TroopKind::Turret, 100, 10.0, 5.0);
+    check_magazine(TroopKind::Turret, 1, 100, 5.0);
 }
 
 #[test]
 fn a_sniper_and_a_mortar_shoot_without_pauses() {
+    let pause = |kind: TroopKind| 1.0 / kind.shots_per_second().get() + 2.0 * STEP;
     let sniper = besieged(TroopKind::Sniper).fight(30.0);
-    assert!(longest_pause(&firing_steps(&sniper)) < 1.6);
+    assert!(longest_pause(&firing_steps(&sniper)) < pause(TroopKind::Sniper));
 
     let mut mortar = besieged(TroopKind::Mortar);
     let left: Vec<u32> = (0..1000)
@@ -195,8 +198,8 @@ fn a_sniper_and_a_mortar_shoot_without_pauses() {
     let shells: Vec<usize> = (1..left.len())
         .filter(|&step| left[step] < left[step - 1])
         .collect();
-    assert!(shells.len() >= 9);
-    assert!(longest_pause(&shells) < 5.1);
+    assert!(shells.len() >= 6);
+    assert!(longest_pause(&shells) < pause(TroopKind::Mortar));
 }
 
 #[test]
@@ -391,12 +394,14 @@ fn a_depot_bought_in_battle_revives_an_empty_troop() {
 
 #[test]
 fn a_higher_house_lets_soldiers_shoot_farther_up_to_a_limit() {
-    let farthest = |kind: TroopKind| [6.0, 10.0, 29.0, 100.0].map(|high| *kind.range(high).end());
-
-    assert_eq!(farthest(TroopKind::Garrison), [80.0, 88.0, 126.0, 140.0]);
-    assert_eq!(farthest(TroopKind::Turret), [60.0, 68.0, 106.0, 120.0]);
-    assert_eq!(farthest(TroopKind::Sniper), [250.0, 258.0, 296.0, 310.0]);
-    assert_eq!(TroopKind::Garrison.range(3.0), 0.0..=80.0);
+    for kind in [TroopKind::Garrison, TroopKind::Turret, TroopKind::Sniper] {
+        let from_low_house = kind.farthest().get();
+        let gain = |high: f32| *kind.range(high).end() - from_low_house;
+        assert_eq!(
+            [3.0, 6.0, 10.0, 29.0, 100.0].map(gain),
+            [0.0, 0.0, 8.0, 46.0, 60.0]
+        );
+    }
 }
 
 #[test]

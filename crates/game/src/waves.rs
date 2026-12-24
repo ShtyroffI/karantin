@@ -3,7 +3,7 @@
 use sim::knob::Knob;
 
 /// Money before the first wave.
-pub const BUDGET: u32 = 3000;
+pub const BUDGET: u32 = 2000;
 /// The same for the menu of the developer.
 pub static START_MONEY: Knob = Knob::new(BUDGET as f32);
 /// Paid for each survivor of a won wave.
@@ -30,7 +30,7 @@ pub static WAVES: [Wave; 3] = [
         surface: 3_000_000.0,
         residents: Knob::new(6000.0),
         outbreaks: 2,
-        reward: Some(Knob::new(5000.0)),
+        reward: Some(Knob::new(6000.0)),
     },
     Wave {
         surface: 16_000_000.0,

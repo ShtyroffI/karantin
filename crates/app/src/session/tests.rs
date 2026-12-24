@@ -1,5 +1,6 @@
 mod waves;
 
+use game::BUDGET;
 use glam::{Vec2, Vec3};
 use sim::defences::Defences;
 
@@ -128,12 +129,12 @@ fn two_clicks_make_a_wall_and_a_right_click_sells_it() {
     session.click(&at(0.0, -100.0));
 
     assert_eq!(session.plan().defences().walls.len(), 1);
-    assert_eq!(session.money(), 2900);
+    assert_eq!(session.money(), BUDGET - 100);
     assert_eq!(session.builder().wall_start(), None);
 
     session.key(KeyCode::Escape);
     session.right_click(&at(-50.0, -90.0));
-    assert_eq!(session.money(), 3000);
+    assert_eq!(session.money(), BUDGET);
 }
 
 #[test]
@@ -141,13 +142,13 @@ fn a_troop_is_placed_on_a_house_and_sold_for_the_full_price() {
     let mut session = session();
     session.key(KeyCode::Digit1);
     session.click(&over(LARGE));
-    assert_eq!(session.money(), 3000 - 8 * 15);
+    assert_eq!(session.money(), BUDGET - 8 * 15);
 
     session.click(&over(LARGE));
     assert_eq!(session.notice(), Some(Notice::Refused(Refusal::HouseTaken)));
     session.key(KeyCode::Escape);
     session.right_click(&over(LARGE));
-    assert_eq!(session.money(), 3000);
+    assert_eq!(session.money(), BUDGET);
     assert!(session.troops().is_empty());
 }
 
@@ -161,7 +162,7 @@ fn everything_can_be_sold_at_once() {
     session.button(HudButton::SellAll);
 
     assert_eq!(session.plan().defences(), &Defences::default());
-    assert_eq!(session.money(), 3000);
+    assert_eq!(session.money(), BUDGET);
 }
 
 #[test]
@@ -233,7 +234,7 @@ fn troops_are_bought_in_battle_with_the_money_left() {
         session.click(&over(LARGE)),
         Some(Command::Deploy(TroopKind::Turret, LARGE))
     );
-    assert_eq!(session.money(), 3000 - 60 - 150);
+    assert_eq!(session.money(), BUDGET - 60 - 150);
     assert_eq!(
         session.troops(),
         [Stationed::full(TroopKind::Turret, LARGE)]

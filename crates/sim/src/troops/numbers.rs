@@ -27,7 +27,7 @@ pub(super) struct Numbers {
     pub farthest: Knob,
     /// Whether a higher house lets it shoot farther.
     pub gains_range_with_height: bool,
-    /// Of one fighter.
+    /// Of one fighter. Taken from real weapons: a Kalashnikov, a sniper rifle, a mortar.
     pub shots_per_second: Knob,
     /// Part of the shots that hit.
     pub accuracy: Knob,
@@ -50,10 +50,10 @@ pub(super) struct MagazineNumbers {
 
 static GARRISON: Numbers = Numbers {
     nearest: 0.0,
-    farthest: Knob::new(80.0),
+    farthest: Knob::new(100.0),
     gains_range_with_height: true,
-    shots_per_second: Knob::new(0.5),
-    accuracy: Knob::new(0.45),
+    shots_per_second: Knob::new(1.65),
+    accuracy: Knob::new(0.6),
     storm_seconds: 60.0,
     storm_seconds_per_fighter: 12.0,
     supply: 3 * GARRISON_MAGAZINE,
@@ -67,7 +67,7 @@ static MORTAR: Numbers = Numbers {
     nearest: 100.0,
     farthest: Knob::new(500.0),
     gains_range_with_height: false,
-    shots_per_second: Knob::new(0.2),
+    shots_per_second: Knob::new(0.15),
     accuracy: Knob::new(1.0),
     storm_seconds: 80.0,
     storm_seconds_per_fighter: 0.0,
@@ -79,7 +79,7 @@ static SNIPER: Numbers = Numbers {
     nearest: 0.0,
     farthest: Knob::new(250.0),
     gains_range_with_height: true,
-    shots_per_second: Knob::new(1.0 / 1.5),
+    shots_per_second: Knob::new(0.5),
     accuracy: Knob::new(1.0),
     storm_seconds: 80.0,
     storm_seconds_per_fighter: 0.0,
@@ -89,10 +89,10 @@ static SNIPER: Numbers = Numbers {
 
 static TURRET: Numbers = Numbers {
     nearest: 0.0,
-    farthest: Knob::new(60.0),
+    farthest: Knob::new(70.0),
     gains_range_with_height: true,
     shots_per_second: Knob::new(10.0),
-    accuracy: Knob::new(0.4),
+    accuracy: Knob::new(0.75),
     storm_seconds: 50.0,
     storm_seconds_per_fighter: 0.0,
     supply: 400,

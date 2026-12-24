@@ -341,10 +341,11 @@ mod tests {
     mod money;
 
     use super::*;
-    use crate::waves::BUDGET;
     use sim::arena::Arena;
     use sim::city::{Building, CityMap};
 
+    /// Enough for every plan here, whatever the game starts with.
+    const BUDGET: u32 = 3000;
     const LARGE: usize = 0;
     const SMALL: usize = 1;
     const FAR: usize = 2;
@@ -378,7 +379,8 @@ mod tests {
         };
         let arena = Arena::with_surface(Vec2::ZERO, 1_000_000.0);
         let residents = vec![Vec3::new(-50.0, -50.0, 0.0)];
-        Plan::new(Arc::new(Ground::new(Arc::new(city), arena)), residents)
+        let ground = Arc::new(Ground::new(Arc::new(city), arena));
+        Plan::with_money(ground, residents, Defences::default(), BUDGET)
     }
 
     #[test]

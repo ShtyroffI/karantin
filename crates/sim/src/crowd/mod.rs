@@ -57,7 +57,7 @@ const LANE_SPREAD: f32 = 8.0;
 
 const STEPS_BEFORE_OUTBREAK: u32 = 10 * STEPS_PER_SECOND;
 /// In every place of the outbreak.
-pub static FIRST_INFECTED: Knob = Knob::new(5.0);
+pub static FIRST_INFECTED: Knob = Knob::new(20.0);
 /// The outbreak never starts closer than this to a safe zone, in metres.
 const OUTBREAK_DISTANCE: f32 = 150.0;
 /// Its places keep this part of the radius of the arena between them, if they can.
