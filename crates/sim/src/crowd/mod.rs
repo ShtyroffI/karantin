@@ -57,6 +57,8 @@ const STEPS_BEFORE_OUTBREAK: u32 = 10 * STEPS_PER_SECOND;
 const FIRST_INFECTED: usize = 5;
 /// The outbreak never starts closer than this to a safe zone, in metres.
 const OUTBREAK_DISTANCE: f32 = 150.0;
+/// Its places keep this part of the radius of the arena between them, if they can.
+const OUTBREAKS_APART: f32 = 0.5;
 /// Seconds between a bite and its result.
 const FASTEST_TURN: f32 = 5.0;
 const SLOWEST_TURN: f32 = 10.0;
@@ -280,6 +282,14 @@ impl Crowd {
             .map(|&(place, _)| place)
             .collect();
         let farthest = distances.iter().max_by(|a, b| a.1.total_cmp(&b.1));
+        let apart = self.ground.arena().radius * OUTBREAKS_APART;
+        let ill = || {
+            let people = self.people.iter();
+            people.filter(|person| person.health != Health::Healthy)
+        };
+        let is_new = |place: &Vec2| ill().all(|person| person.ground().distance(*place) >= apart);
+        let new: Vec<Vec2> = far.iter().copied().filter(is_new).collect();
+        let far = if new.is_empty() { far } else { new };
         far.get(self.random.index(far.len()))
             .copied()
             .or(farthest.map(|&(place, _)| place))

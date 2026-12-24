@@ -662,6 +662,33 @@ fn every_place_of_the_outbreak_infects_five_far_from_the_zones() {
 }
 
 #[test]
+fn places_of_the_outbreak_keep_apart() {
+    const RADIUS: f32 = 280.0;
+    let arena = Arena {
+        center: Vec2::ZERO,
+        radius: RADIUS,
+    };
+    let ground = Arc::new(Ground::new(Arc::new(quarter()), arena));
+    let residents = ground.settle(1000, 1);
+    for seed in 0..40 {
+        let mut crowd = Crowd::new(ground.clone(), &residents, &Defences::default(), seed);
+        crowd.start_outbreak();
+        let is_bitten = |person: &&Person| person.health == Health::Bitten;
+        let people = crowd.people().iter();
+        let first: Vec<Vec2> = people.filter(is_bitten).map(Person::ground).collect();
+        crowd.start_outbreak();
+
+        let mut second = crowd.people().iter().filter(is_bitten).map(Person::ground);
+        // The neighbours who fall ill too stand a little nearer than the chosen one.
+        let is_apart = second.any(|place| {
+            let mut distances = first.iter().map(|other| other.distance(place));
+            distances.all(|distance| distance >= RADIUS * OUTBREAKS_APART)
+        });
+        assert!(is_apart, "seed {seed}");
+    }
+}
+
+#[test]
 fn troops_start_with_what_was_left_and_the_aftermath_tells_it_again() {
     let ground = Arc::new(Ground::new(Arc::new(city()), Arena::everywhere()));
     let wear = Wear {
