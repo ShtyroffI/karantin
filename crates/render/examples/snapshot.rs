@@ -24,6 +24,8 @@ const SIZE: PixelSize = PixelSize {
 };
 
 const SEED: u64 = 1;
+/// People live in this circle around the centre of the map, in square metres, as in the free mode.
+const ARENA_SURFACE: f32 = 16_000_000.0;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -32,7 +34,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let city: Arc<CityMap> = Arc::new(ron::from_str(&fs::read_to_string(map)?)?);
     let camera = camera(&city, view)?;
-    let ground = Arc::new(Ground::new(city.clone(), Arena::everywhere()));
+    let arena = Arena::with_surface(Vec2::ZERO, ARENA_SURFACE);
+    let ground = Arc::new(Ground::new(city.clone(), arena));
     let residents = ground.settle(people.parse()?, SEED);
     let mut crowd = Crowd::new(ground, &residents, &Defences::default(), SEED);
     for _ in 0..steps.parse()? {

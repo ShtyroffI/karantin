@@ -1,5 +1,7 @@
 //! Turns tagged elements into the city model.
 
+use std::collections::HashSet;
+
 use glam::Vec2;
 use sim::city::{Area, Building, CityMap, Road, Wall};
 
@@ -43,6 +45,7 @@ pub fn convert(name: String, bounds: Bounds, elements: &[Element]) -> (CityMap, 
         },
         projection,
         report: Report::default(),
+        outlines: building_outlines(elements),
     };
     for element in elements {
         if element.kind != ElementKind::Node {
@@ -56,11 +59,15 @@ struct Converter {
     projection: Projection,
     map: CityMap,
     report: Report,
+    /// Ways that are already drawn as the outline of a building relation.
+    outlines: HashSet<u64>,
 }
 
 impl Converter {
     fn add(&mut self, element: &Element) {
-        if is_building(element) {
+        let is_drawn_twice =
+            element.kind == ElementKind::Way && self.outlines.contains(&element.id);
+        if is_building(element) && !is_drawn_twice {
             if is_underground(element) {
                 self.report.underground_buildings += 1;
             } else {
@@ -173,6 +180,16 @@ fn is_building(element: &Element) -> bool {
     element.tag("building").is_some_and(|value| value != "no")
 }
 
+fn building_outlines(elements: &[Element]) -> HashSet<u64> {
+    elements
+        .iter()
+        .filter(|element| element.kind == ElementKind::Relation && is_building(element))
+        .flat_map(|relation| &relation.members)
+        .filter(|member| member.kind == ElementKind::Way && member.role == "outer")
+        .map(|member| member.id)
+        .collect()
+}
+
 fn is_underground(element: &Element) -> bool {
     ["location", "parking"]
         .iter()
@@ -262,6 +279,18 @@ mod tests {
         // The yard is a fifth of the house in each direction.
         let solid = Area::new(footprint.outline().to_vec(), vec![]).unwrap();
         assert!((footprint.surface() / solid.surface() - 24.0 / 25.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_house_tagged_on_its_outline_too_is_drawn_once() {
+        let mut house = relation(&[("building", "yes")], &[("outer", &SQUARE)]);
+        house.members[0].id = 7;
+        let mut outline = way(&[("building", "yes")], &SQUARE);
+        outline.id = 7;
+
+        let (map, _) = convert_ways(&[outline, house]);
+
+        assert_eq!(map.buildings.len(), 1);
     }
 
     #[test]

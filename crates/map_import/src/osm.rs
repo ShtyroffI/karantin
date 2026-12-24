@@ -35,6 +35,9 @@ pub struct Element {
 pub struct Member {
     #[serde(rename = "type")]
     pub kind: ElementKind,
+    /// The id of the element that is the member.
+    #[serde(default, rename = "ref")]
+    pub id: u64,
     #[serde(default)]
     pub role: String,
     #[serde(default)]
@@ -112,6 +115,7 @@ pub mod tests_support {
                 .iter()
                 .map(|&(role, points)| Member {
                     kind: ElementKind::Way,
+                    id: 0,
                     role: role.to_owned(),
                     geometry: geometry(points),
                 })

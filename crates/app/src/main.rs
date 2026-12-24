@@ -34,13 +34,12 @@ use game::Game;
 use options::{Mode, Options};
 use play::Play;
 use session::Session;
-use sim::arena::Arena;
 use sim::city::CityMap;
 use sim::crowd::{Crowd, STEPS_PER_SECOND};
 use sim::ground::Ground;
 use winit::event_loop::EventLoop;
 
-const NIZHNY_CENTER: &str = include_str!("../../../assets/maps/nizhny_center.ron");
+const NIZHNY_CENTER: &str = include_str!("../../../assets/maps/nizhny.ron");
 /// Measurements always see the same crowd and the same outbreak, one of the fastest.
 const MEASURED_SEED: u64 = 5;
 /// The same for the battle. With most seeds the troops put the outbreak down or lose at once.
@@ -101,9 +100,9 @@ fn measured_battle(ground: &Arc<Ground>) -> (Plan, Crowd) {
     (plan, lived(crowd, STEPS_BEFORE_BATTLE_MEASUREMENT))
 }
 
-/// A crowd in the whole city with nothing built.
+/// A crowd around the centre of the city with nothing built.
 fn free_crowd(city: &Arc<CityMap>, people: usize, seed: u64) -> Crowd {
-    let ground = Arc::new(Ground::new(city.clone(), Arena::everywhere()));
+    let ground = scenario::free_ground(city.clone());
     let residents = ground.settle(people, seed);
     Crowd::new(ground, &residents, &Default::default(), seed)
 }
@@ -133,7 +132,10 @@ mod tests {
         let city: CityMap = ron::from_str(NIZHNY_CENTER).unwrap();
 
         assert_eq!(city.name, "Нижний Новгород");
-        assert!(city.buildings.len() > 3000);
+        assert!(city.buildings.len() > 10_000);
+        // The widest surroundings of the battle fit.
+        let widest = sim::arena::Arena::with_surface(glam::Vec2::ZERO, 45_000_000.0);
+        assert!(city.size.min_element() >= 2.0 * widest.radius);
         assert!(
             city.roads
                 .iter()

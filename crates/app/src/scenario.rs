@@ -12,10 +12,12 @@ use sim::ground::Ground;
 use sim::troops::TroopKind;
 
 const RESIDENTS: usize = 3000;
-/// Beside the Rozhdestvenskaya and Pokrovskaya streets.
-const ARENA_CENTER: Vec2 = Vec2::new(1204.0, -388.5);
+/// Beside the Rozhdestvenskaya and Pokrovskaya streets. The map is centred here.
+const ARENA_CENTER: Vec2 = Vec2::ZERO;
 /// Square metres.
 const ARENA_SURFACE: f32 = 1_000_000.0;
+/// Of the city without a defence. Larger circles make every step much slower.
+const FREE_SURFACE: f32 = 16_000_000.0;
 
 /// Radians from a straight look down at the start.
 const START_TILT: f32 = 0.3;
@@ -34,6 +36,12 @@ const MEASURED_GUARD: [TroopKind; 3] = [TroopKind::Garrison, TroopKind::Turret, 
 
 pub fn ground(city: Arc<CityMap>) -> Arc<Ground> {
     let arena = Arena::with_surface(ARENA_CENTER, ARENA_SURFACE);
+    Arc::new(Ground::new(city, arena))
+}
+
+/// The wide surroundings of the arena, where the free city lives.
+pub fn free_ground(city: Arc<CityMap>) -> Arc<Ground> {
+    let arena = Arena::with_surface(ARENA_CENTER, FREE_SURFACE);
     Arc::new(Ground::new(city, arena))
 }
 
