@@ -128,6 +128,7 @@ fn troop_color(kind: TroopKind) -> Rgb {
         TroopKind::Mortar => (205, 150, 235),
         TroopKind::Sniper => (240, 200, 70),
         TroopKind::Turret => (80, 140, 255),
+        TroopKind::Depot => (255, 140, 40),
     }
 }
 

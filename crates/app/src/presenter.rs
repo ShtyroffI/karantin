@@ -3,7 +3,7 @@
 
 use std::f32::consts::TAU;
 
-use game::{LARGEST_COVERAGE, Prices, Refusal, Tool};
+use game::{LARGEST_COVERAGE, Prices, Refusal, Tool, walls_with_corner};
 use glam::Vec2;
 use render::{BarrierLook, BarrierShape, GroundMark, GroundMarks, HousePaint, Line, LineColor};
 use sim::crowd::Census;
@@ -11,7 +11,7 @@ use sim::defences::{Defences, Edge, GATE_LENGTH, ON_WALL};
 use sim::survey::{Prospect, Survey};
 use sim::troops::TroopKind;
 
-use crate::battle::Battle;
+use crate::battle::{Battle, Stationed};
 use crate::builder::WALL_REACH_POINTS;
 use crate::hud::{self, BattleState, HudState, PreparationState, ResultState, ShopState};
 use crate::pointer::Pointer;
@@ -49,32 +49,20 @@ pub fn tip(session: &Session, pointer: &Pointer) -> Option<String> {
     let builder = session.builder();
     match builder.tool() {
         None => {
-            let house = pointer.house?;
-            let kind = session.troop_in(house)?;
-            let price = game::troop_price(session.ground(), kind, house).ok()?;
-            Some(troop_tip(session, kind, house, price))
+            let troop = told_troop(session, pointer.house?)?;
+            Some(state_tip(session, troop))
         }
         Some(Tool::Troop(kind)) => {
             let house = pointer.house?;
+            if let Some(troop) = told_troop(session, house) {
+                return Some(state_tip(session, troop));
+            }
             Some(match session.check_troop(kind, house) {
                 Ok(price) => troop_tip(session, kind, house, price),
                 Err(refusal) => words::refusal(refusal).to_string(),
             })
         }
-        Some(Tool::Zone) => {
-            if builder.corners().is_empty() {
-                return None;
-            }
-            Some(
-                match session
-                    .plan()
-                    .check_corner(builder.corners(), pointer.ground)
-                {
-                    Ok(()) => wall_tip(session, &zone_walls(builder.corners(), pointer.ground)),
-                    Err(refusal) => words::refusal(refusal).to_string(),
-                },
-            )
-        }
+        Some(Tool::Zone) => zone_tip(session, pointer),
         Some(Tool::Wall) => {
             let start = builder.wall_start()?;
             let end = pointer.ground;
@@ -91,12 +79,36 @@ pub fn tip(session: &Session, pointer: &Pointer) -> Option<String> {
     }
 }
 
+/// The price of the walls of the zone being drawn, or why the click would be refused.
+fn zone_tip(session: &Session, pointer: &Pointer) -> Option<String> {
+    let drawn = session.builder().corners();
+    let first = *drawn.first()?;
+    let next = next_corner(session, pointer);
+    // Right after the first click there is no wall to tell about.
+    if drawn.len() == 1 && next == first {
+        return None;
+    }
+    Some(match session.plan().check_next_corner(drawn, next) {
+        // The price of the wall says what is missing.
+        Ok(()) | Err(Refusal::NoMoney) => wall_tip(session, &walls_with_corner(drawn, next)),
+        Err(refusal) => words::refusal(refusal).to_string(),
+    })
+}
+
+/// The troop in this house that the tip tells about. With a tool in the preparation the tip is
+/// about buying, not about who stands there.
+fn told_troop(session: &Session, house: usize) -> Option<Stationed> {
+    let is_preparation = matches!(session.stage(), Stage::Preparation);
+    let is_buying = is_preparation && session.builder().tool().is_some();
+    session.troop_in(house).filter(|_| !is_buying)
+}
+
 /// Ranges of the troops and what is being drawn.
 pub fn lines(session: &Session, pointer: Option<&Pointer>) -> Vec<Line> {
     let mut lines = Vec::new();
     if session.are_ranges_shown() {
-        for (kind, house) in session.troops() {
-            lines.extend(ranges(session, kind, house));
+        for troop in session.troops() {
+            lines.extend(ranges(session, troop.kind, troop.house));
         }
     }
     let builder = session.builder();
@@ -111,16 +123,17 @@ pub fn lines(session: &Session, pointer: Option<&Pointer>) -> Vec<Line> {
         return lines;
     };
     if let Some(house) = pointer.house {
+        let told = told_troop(session, house).map(|troop| troop.kind);
         let kind = match builder.tool() {
-            Some(Tool::Troop(kind)) => Some(kind),
+            Some(Tool::Troop(kind)) => Some(told.unwrap_or(kind)),
             Some(_) => None,
-            None => session.troop_in(house),
+            None => told,
         };
         if let Some(kind) = kind {
             lines.extend(ranges(session, kind, house));
         }
     }
-    lines.extend(edge_to_cursor(session, pointer.ground));
+    lines.extend(edge_to_cursor(session, pointer));
     lines
 }
 
@@ -139,8 +152,8 @@ pub fn paints(session: &Session, pointer: Option<&Pointer>) -> Vec<(usize, House
     let is_free = |house| hovered.is_none_or(|(under, _)| under != house);
     let troops = session.troops().into_iter();
     troops
-        .filter(|&(_, house)| is_free(house))
-        .map(|(kind, house)| (house, HousePaint::Troop(kind)))
+        .filter(|troop| is_free(troop.house))
+        .map(|troop| (troop.house, HousePaint::Troop(troop.kind)))
         .chain(hovered)
         .collect()
 }
@@ -212,6 +225,11 @@ fn battle_state(session: &Session, battle: &Battle) -> BattleState {
         remaining: part(healthy, healthy + bitten + zombies + dead),
         zombies,
         speed: session.clock.speed(),
+        out_of_ammunition: session
+            .troops()
+            .iter()
+            .filter(|troop| troop.is_out_of_ammunition())
+            .count(),
         shop: battle.is_shop_open.then(|| shop(session)),
         message: message(session),
     }
@@ -265,35 +283,41 @@ fn part(count: usize, all: usize) -> u32 {
     (count * 100 / all.max(1)) as u32
 }
 
+/// A troop that can be put here and its price.
 fn troop_tip(session: &Session, kind: TroopKind, house: usize, price: u32) -> String {
     let name = words::troop_name(kind);
-    let surface = session
-        .ground()
-        .house(house)
-        .map_or(0.0, |building| building.footprint.surface());
     if kind == TroopKind::Garrison {
-        let fighters = words::fighters(kind.fighters(surface));
+        let fighters = words::fighters(fighters_in(session, kind, house));
         format!("{name}, {fighters}, ${price}")
     } else {
         format!("{name}, ${price}")
     }
 }
 
-/// The walls of the zone with the cursor as its next corner, closed back to the first one.
-fn zone_walls(corners: &[Vec2], cursor: Vec2) -> Vec<Edge> {
-    let mut points = corners.to_vec();
-    points.push(cursor);
-    // Two corners only have one wall between them.
-    if corners.len() > 1 {
-        points.extend(corners.first());
+/// A troop that stands in a house.
+fn state_tip(session: &Session, troop: Stationed) -> String {
+    let fighters = fighters_in(session, troop.kind, troop.house);
+    let supply = troop
+        .supply
+        .unwrap_or_else(|| troop.kind.full_supply(fighters));
+    words::troop_state(troop.kind, fighters, supply)
+}
+
+fn fighters_in(session: &Session, kind: TroopKind, house: usize) -> u32 {
+    let surface = session
+        .ground()
+        .house(house)
+        .map_or(0.0, |building| building.footprint.surface());
+    kind.fighters(surface)
+}
+
+/// Where the next click would put a corner of the zone: near the first one it closes the zone.
+fn next_corner(session: &Session, pointer: &Pointer) -> Vec2 {
+    let builder = session.builder();
+    match builder.corners().first() {
+        Some(&first) if builder.closes_at(pointer) => first,
+        _ => pointer.ground,
     }
-    points
-        .windows(2)
-        .map(|pair| Edge {
-            start: pair[0],
-            end: pair[1],
-        })
-        .collect()
 }
 
 fn wall_price(session: &Session, edges: &[Edge]) -> u32 {
@@ -310,19 +334,24 @@ fn wall_tip(session: &Session, edges: &[Edge]) -> String {
 }
 
 /// From the last corner of the zone or the start of the wall to the cursor.
-fn edge_to_cursor(session: &Session, cursor: Vec2) -> Option<Line> {
+fn edge_to_cursor(session: &Session, pointer: &Pointer) -> Option<Line> {
     let builder = session.builder();
-    let (start, is_allowed) = if let Some(&last) = builder.corners().last() {
-        let is_crossing = session.plan().check_corner(builder.corners(), cursor);
-        let price = wall_price(session, &zone_walls(builder.corners(), cursor));
-        (last, is_crossing.is_ok() && price <= session.money())
+    let (start, end, is_allowed) = if let Some(&last) = builder.corners().last() {
+        let next = next_corner(session, pointer);
+        let answer = session.plan().check_next_corner(builder.corners(), next);
+        (last, next, answer.is_ok())
     } else {
         let start = builder.wall_start()?;
-        let wall = Edge { start, end: cursor };
-        (start, session.plan().check_wall(wall).is_ok())
+        let end = pointer.ground;
+        let is_allowed = session.plan().check_wall(Edge { start, end }).is_ok();
+        (start, end, is_allowed)
     };
+    // A line to where it starts would show only its colour.
+    if start == end {
+        return None;
+    }
     Some(Line {
-        points: vec![start, cursor],
+        points: vec![start, end],
         is_closed: false,
         color: if is_allowed {
             LineColor::Zone

@@ -232,16 +232,22 @@ fn troops_are_bought_in_battle_with_the_money_left() {
         Some(Command::Deploy(TroopKind::Turret, LARGE))
     );
     assert_eq!(session.money(), 3000 - 60 - 150);
-    assert_eq!(session.troops(), [(TroopKind::Turret, LARGE)]);
+    assert_eq!(
+        session.troops(),
+        [Stationed::full(TroopKind::Turret, LARGE)]
+    );
     // The city has not heard about it yet.
     assert_eq!(session.click(&over(LARGE)), None);
 
     session.take_report(BattleReport {
         deployed: 1,
-        troops: vec![(TroopKind::Turret, LARGE)],
+        troops: vec![Stationed::full(TroopKind::Turret, LARGE)],
         ..report(1, 1, false)
     });
-    assert_eq!(session.troops(), [(TroopKind::Turret, LARGE)]);
+    assert_eq!(
+        session.troops(),
+        [Stationed::full(TroopKind::Turret, LARGE)]
+    );
 
     session.button(HudButton::OpenTroops);
     assert_eq!(session.builder().tool(), None);

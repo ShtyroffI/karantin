@@ -1,0 +1,119 @@
+//! The numbers of the troops, all in one place to tune the balance.
+
+use std::ops::RangeInclusive;
+
+use super::TroopKind;
+
+/// Crates in a fresh depot.
+const DEPOT_CRATES: u32 = 40;
+/// Seconds between two crates from one depot.
+pub(super) const SECONDS_PER_CRATE: f32 = 4.0;
+/// The crate of a garrison holds one magazine for this many fighters.
+const FIGHTERS_PER_CRATE: u32 = 5;
+/// A crate of any other shooter holds this part of its full supply.
+const CRATES_PER_SUPPLY: u32 = 4;
+
+const GARRISON_MAGAZINE: u32 = 8;
+
+pub(super) struct Numbers {
+    /// How far from the house it shoots or brings ammunition, in metres.
+    pub range: RangeInclusive<f32>,
+    /// Of one fighter.
+    pub shots_per_second: f32,
+    /// Part of the shots that hit.
+    pub accuracy: f32,
+    /// How long one zombie needs to storm an empty house, in seconds.
+    pub storm_seconds: f32,
+    /// Added to it by every fighter.
+    pub storm_seconds_per_fighter: f32,
+    /// Shots of one fighter at the start, or crates of a depot.
+    pub supply: u32,
+    /// `None` when the troop shoots without pauses.
+    pub magazine: Option<MagazineNumbers>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct MagazineNumbers {
+    /// Of one fighter.
+    pub shots: u32,
+    pub reload_seconds: f32,
+}
+
+const GARRISON: Numbers = Numbers {
+    range: 0.0..=80.0,
+    shots_per_second: 0.5,
+    accuracy: 0.45,
+    storm_seconds: 60.0,
+    storm_seconds_per_fighter: 12.0,
+    supply: 3 * GARRISON_MAGAZINE,
+    magazine: Some(MagazineNumbers {
+        shots: GARRISON_MAGAZINE,
+        reload_seconds: 6.0,
+    }),
+};
+
+const MORTAR: Numbers = Numbers {
+    range: 100.0..=500.0,
+    shots_per_second: 0.2,
+    accuracy: 1.0,
+    storm_seconds: 80.0,
+    storm_seconds_per_fighter: 0.0,
+    supply: 12,
+    magazine: None,
+};
+
+const SNIPER: Numbers = Numbers {
+    range: 0.0..=250.0,
+    shots_per_second: 1.0 / 1.5,
+    accuracy: 1.0,
+    storm_seconds: 80.0,
+    storm_seconds_per_fighter: 0.0,
+    supply: 40,
+    magazine: None,
+};
+
+const TURRET: Numbers = Numbers {
+    range: 0.0..=60.0,
+    shots_per_second: 10.0,
+    accuracy: 0.4,
+    storm_seconds: 50.0,
+    storm_seconds_per_fighter: 0.0,
+    supply: 400,
+    magazine: Some(MagazineNumbers {
+        shots: 100,
+        reload_seconds: 5.0,
+    }),
+};
+
+const DEPOT: Numbers = Numbers {
+    range: 0.0..=150.0,
+    shots_per_second: 0.0,
+    accuracy: 0.0,
+    storm_seconds: 80.0,
+    storm_seconds_per_fighter: 0.0,
+    supply: DEPOT_CRATES,
+    magazine: None,
+};
+
+impl TroopKind {
+    pub(super) fn numbers(self) -> &'static Numbers {
+        match self {
+            Self::Garrison => &GARRISON,
+            Self::Mortar => &MORTAR,
+            Self::Sniper => &SNIPER,
+            Self::Turret => &TURRET,
+            Self::Depot => &DEPOT,
+        }
+    }
+
+    /// Shots that one crate from a depot brings. `None` for a depot, which gets no crates.
+    pub(super) fn crate_shots(self) -> Option<u32> {
+        match self {
+            Self::Garrison => Some(FIGHTERS_PER_CRATE * GARRISON_MAGAZINE),
+            Self::Mortar | Self::Sniper | Self::Turret => {
+                Some(self.numbers().supply / CRATES_PER_SUPPLY)
+            }
+            Self::Depot => None,
+        }
+    }
+}

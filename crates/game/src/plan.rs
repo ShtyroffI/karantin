@@ -79,6 +79,25 @@ impl Plan {
         Ok(())
     }
 
+    /// The money left after building a zone with these corners, closed back to the first one.
+    pub fn check_zone(&self, corners: &[Vec2]) -> Result<u32, Refusal> {
+        self.with_zone(corners)
+            .and_then(|defences| self.check(&defences))
+    }
+
+    /// What a click at `next` would meet while a zone is drawn: one more corner there, or, at
+    /// the first corner, the closing of the zone.
+    pub fn check_next_corner(&self, drawn: &[Vec2], next: Vec2) -> Result<(), Refusal> {
+        if drawn.first() == Some(&next) {
+            return self.check_zone(drawn).map(drop);
+        }
+        match self.check_zone(&[drawn, &[next]].concat()) {
+            // Not a zone yet, but its walls have to be paid for.
+            Err(Refusal::NotAZone) => self.check_walls(&walls_with_corner(drawn, next)).map(drop),
+            answer => answer.map(drop),
+        }
+    }
+
     pub fn add_zone(&mut self, corners: &[Vec2]) -> Result<(), Refusal> {
         let defences = self.with_zone(corners)?;
         self.change(defences)
@@ -88,6 +107,13 @@ impl Plan {
     pub fn check_wall(&self, wall: Edge) -> Result<u32, Refusal> {
         self.with_wall(wall)
             .and_then(|defences| self.check(&defences))
+    }
+
+    /// The money left after building all these walls.
+    fn check_walls(&self, walls: &[Edge]) -> Result<u32, Refusal> {
+        let mut defences = self.defences.clone();
+        defences.walls.extend_from_slice(walls);
+        self.check(&defences)
     }
 
     pub fn add_wall(&mut self, wall: Edge) -> Result<(), Refusal> {
@@ -232,6 +258,22 @@ impl Plan {
     }
 }
 
+/// The walls of a drawn zone if it gets one more corner and is then closed. Two corners have only
+/// one wall between them.
+pub fn walls_with_corner(drawn: &[Vec2], next: Vec2) -> Vec<Edge> {
+    let mut points = [drawn, &[next]].concat();
+    if drawn.len() > 1 {
+        points.extend(drawn.first());
+    }
+    points
+        .windows(2)
+        .map(|pair| Edge {
+            start: pair[0],
+            end: pair[1],
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,6 +350,45 @@ mod tests {
     }
 
     #[test]
+    fn a_checked_zone_is_answered_as_an_added_one_and_nothing_is_built() {
+        let mut plan = plan();
+        let small = block(-100.0, -100.0, 100.0, 100.0);
+        let large = block(-300.0, -300.0, 300.0, 300.0);
+
+        assert_eq!(plan.check_zone(&small), Ok(BUDGET - 800));
+        assert_eq!(plan.check_zone(&large), Err(Refusal::ZonesTooLarge));
+        assert_eq!(plan.check_zone(&small[..2]), Err(Refusal::NotAZone));
+        assert_eq!(plan.defences(), &Defences::default());
+
+        plan.add_zone(&small).unwrap();
+        assert_eq!(plan.money(), BUDGET - 800);
+    }
+
+    #[test]
+    fn the_next_corner_is_answered_as_the_click_would_be() {
+        let mut plan = plan();
+        let drawn = [Vec2::new(-400.0, -100.0), Vec2::new(400.0, -100.0)];
+
+        assert_eq!(plan.check_next_corner(&drawn[..1], drawn[1]), Ok(()));
+        assert_eq!(
+            plan.check_next_corner(&drawn, drawn[0]),
+            Err(Refusal::NotAZone)
+        );
+
+        let wall = Edge {
+            start: drawn[0],
+            end: drawn[1],
+        };
+        for _ in 0..3 {
+            plan.add_wall(wall).unwrap();
+        }
+        assert_eq!(
+            plan.check_next_corner(&drawn[..1], drawn[1]),
+            Err(Refusal::NoMoney)
+        );
+    }
+
+    #[test]
     fn money_never_goes_below_zero() {
         let mut plan = plan();
         let wall = Edge {
@@ -352,6 +433,50 @@ mod tests {
         assert!(plan.sell_troop(LARGE));
         assert!(!plan.sell_troop(LARGE));
         assert_eq!(plan.money(), BUDGET);
+    }
+
+    #[test]
+    fn a_depot_is_bought_refused_and_sold_like_a_troop() {
+        let mut plan = plan();
+
+        assert_eq!(
+            plan.add_troop(TroopKind::Depot, SMALL),
+            Err(Refusal::HouseTooSmall)
+        );
+        assert_eq!(
+            plan.add_troop(TroopKind::Depot, FAR),
+            Err(Refusal::OutsideArena)
+        );
+        plan.add_troop(TroopKind::Depot, LARGE).unwrap();
+        assert_eq!(plan.money(), BUDGET - 150);
+        assert_eq!(
+            plan.add_troop(TroopKind::Garrison, LARGE),
+            Err(Refusal::HouseTaken)
+        );
+        assert!(plan.sell_troop(LARGE));
+        assert_eq!(plan.money(), BUDGET);
+    }
+
+    #[test]
+    fn a_depot_needs_money() {
+        let mut plan = plan();
+        let wall = Edge {
+            start: Vec2::new(-400.0, -100.0),
+            end: Vec2::new(400.0, -100.0),
+        };
+        for _ in 0..3 {
+            plan.add_wall(wall).unwrap();
+        }
+        plan.add_wall(Edge {
+            end: Vec2::new(100.0, -100.0),
+            ..wall
+        })
+        .unwrap();
+
+        assert_eq!(
+            plan.add_troop(TroopKind::Depot, LARGE),
+            Err(Refusal::NoMoney)
+        );
     }
 
     #[test]

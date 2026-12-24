@@ -35,6 +35,13 @@ impl Builder {
         self.wall_start
     }
 
+    /// Tells whether a click here would close the zone.
+    pub fn closes_at(&self, pointer: &Pointer) -> bool {
+        let is_near =
+            |first: &Vec2| first.distance(pointer.ground) <= pointer.reach(CLOSING_POINTS);
+        self.tool == Some(Tool::Zone) && self.corners.first().is_some_and(is_near)
+    }
+
     /// Takes the tool, or puts it away when it is in the hand already.
     pub fn pick(&mut self, tool: Tool) {
         let is_held = self.tool == Some(tool);
@@ -81,9 +88,7 @@ impl Builder {
     }
 
     fn draw_zone(&mut self, plan: &mut Plan, pointer: &Pointer) -> Result<bool, Refusal> {
-        let closes =
-            |&first: &Vec2| first.distance(pointer.ground) <= pointer.reach(CLOSING_POINTS);
-        if self.corners.first().is_some_and(closes) {
+        if self.closes_at(pointer) {
             return self.close_zone(plan);
         }
         plan.check_corner(&self.corners, pointer.ground)?;

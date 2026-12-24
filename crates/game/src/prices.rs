@@ -27,6 +27,7 @@ impl Prices {
             TroopKind::Mortar => 200,
             TroopKind::Sniper => 60,
             TroopKind::Turret => 150,
+            TroopKind::Depot => 150,
         }
     }
 }

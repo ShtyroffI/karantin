@@ -31,6 +31,7 @@ fn shop() -> ShopState {
         prices: Prices(vec![
             price(Tool::Troop(TroopKind::Garrison), "$30-$300", true),
             price(Tool::Troop(TroopKind::Mortar), "$200", false),
+            price(Tool::Troop(TroopKind::Depot), "$150", true),
             price(Tool::Zone, "$1/м", true),
         ]),
     }
@@ -51,6 +52,7 @@ fn battle(speed: Option<Speed>, shop: Option<ShopState>) -> HudState {
     HudState::Battle(BattleState {
         remaining: 81,
         zombies: 570,
+        out_of_ammunition: 2,
         speed,
         shop,
         message: None,
@@ -181,13 +183,43 @@ fn preparation_tells_the_coverage_the_prices_and_the_money() {
 
 #[test]
 fn each_button_of_the_preparation_is_found_under_its_middle() {
-    let screen = screen(&preparation(), SMALLEST, &measure);
-    let buttons = buttons(&screen);
+    // Five troops, three buildings, the ranges, the start and the sale.
+    for window in [SMALLEST, WIDE] {
+        let screen = screen(&preparation(), window, &measure);
+        let buttons = buttons(&screen);
 
-    assert_eq!(buttons.len(), 10);
-    for (button, _, frame) in buttons {
-        assert_eq!(screen.button_at(centre(frame)), Some(button));
+        assert_eq!(buttons.len(), 11);
+        for (button, _, frame) in buttons {
+            assert_eq!(screen.button_at(centre(frame)), Some(button));
+            assert_is_inside(frame, window);
+        }
     }
+}
+
+#[test]
+fn every_troop_can_be_bought_in_battle() {
+    for window in [SMALLEST, WIDE] {
+        let screen = screen(&battle(None, Some(shop())), window, &measure);
+        let buttons = buttons(&screen);
+
+        for kind in TroopKind::ALL {
+            let wanted = HudButton::Tool(Tool::Troop(kind));
+            let found = buttons.iter().find(|(button, ..)| *button == wanted);
+            let &(.., frame) = found.expect("no button");
+            assert_eq!(screen.button_at(centre(frame)), Some(wanted));
+            assert_is_inside(frame, window);
+        }
+    }
+}
+
+fn assert_is_inside(frame: NSRect, window: NSSize) {
+    let right = frame.origin.x + frame.size.width;
+    let bottom = frame.origin.y + frame.size.height;
+    assert!(frame.origin.x >= 0.0 && right <= window.width, "{frame:?}");
+    assert!(
+        frame.origin.y >= 0.0 && bottom <= window.height,
+        "{frame:?}"
+    );
 }
 
 #[test]
@@ -265,6 +297,20 @@ fn a_paused_battle_with_the_shop_shows_only_troops_and_money() {
         style_of(&screen, HudButton::OpenTroops),
         Some(BoxStyle::TroopsOpen)
     );
+}
+
+#[test]
+fn silent_troops_are_counted_in_red_only_when_there_are_some() {
+    let silent = screen(&battle(None, None), WIDE, &measure);
+    assert!(texts(&silent).contains(&("Без патронов: 2", TextStyle::Warning)));
+
+    let HudState::Battle(mut state) = battle(None, None) else {
+        panic!("not a battle");
+    };
+    state.out_of_ammunition = 0;
+    let armed = screen(&HudState::Battle(state), WIDE, &measure);
+    let mut armed_texts = texts(&armed).into_iter();
+    assert!(!armed_texts.any(|(text, _)| text.starts_with("Без патронов")));
 }
 
 #[test]

@@ -14,9 +14,9 @@ use render::{BarrierLook, BarrierShape, Dot, DotLook};
 use sim::barriers::{Barrier, Piece};
 use sim::crowd::Crowd;
 use sim::person::{Health, Person};
-use sim::troops::{BattleEvent, TroopKind};
+use sim::troops::{BattleEvent, Troop, TroopKind};
 
-use crate::battle::BattleReport;
+use crate::battle::{BattleReport, Stationed};
 
 /// The city after some steps.
 pub struct Moment {
@@ -131,13 +131,21 @@ fn make_moment(crowd: &mut Crowd, steps: u32, deployed: usize) -> Moment {
         dots: crowd.people().iter().zip(before).filter_map(dot).collect(),
         report: BattleReport {
             census: crowd.census(),
-            troops: troops.map(|troop| (troop.kind, troop.house)).collect(),
+            troops: troops.map(stationed).collect(),
             barriers: crowd.barriers().iter().map(shape).collect(),
             deployed,
             is_over: crowd.is_over(),
         },
         events: crowd.take_events(),
         step_times,
+    }
+}
+
+fn stationed(troop: &Troop) -> Stationed {
+    Stationed {
+        kind: troop.kind,
+        house: troop.house,
+        supply: Some(troop.supply()),
     }
 }
 
@@ -210,6 +218,13 @@ mod tests {
             }
         };
 
-        assert_eq!(report.troops, [(TroopKind::Sniper, test_city::LARGE)]);
+        let [troop] = report.troops[..] else {
+            panic!("expected one troop: {:?}", report.troops);
+        };
+        assert_eq!(
+            (troop.kind, troop.house),
+            (TroopKind::Sniper, test_city::LARGE)
+        );
+        assert!(troop.supply.is_some());
     }
 }

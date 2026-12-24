@@ -12,7 +12,7 @@ use sim::survey::Survey;
 use sim::troops::TroopKind;
 use winit::keyboard::KeyCode;
 
-use crate::battle::{Battle, BattleReport};
+use crate::battle::{Battle, BattleReport, Stationed};
 use crate::builder::{Builder, WALL_REACH_POINTS};
 use crate::hud::HudButton;
 use crate::pointer::Pointer;
@@ -121,18 +121,16 @@ impl Session {
     }
 
     /// The troops that stand in houses now.
-    pub fn troops(&self) -> Vec<(TroopKind, usize)> {
+    pub fn troops(&self) -> Vec<Stationed> {
         match &self.stage {
-            Stage::Preparation => self.plan.defences().troops.clone(),
+            Stage::Preparation => planned_troops(&self.plan),
             Stage::Battle(battle) | Stage::Result(battle, _) => battle.troops().collect(),
         }
     }
 
-    pub fn troop_in(&self, house: usize) -> Option<TroopKind> {
+    pub fn troop_in(&self, house: usize) -> Option<Stationed> {
         let mut troops = self.troops().into_iter();
-        troops
-            .find(|&(_, taken)| taken == house)
-            .map(|(kind, _)| kind)
+        troops.find(|troop| troop.house == house)
     }
 
     /// The price of a new troop in this house.
@@ -229,6 +227,7 @@ impl Session {
             KeyCode::Digit2 => self.pick(Tool::Troop(TroopKind::Mortar)),
             KeyCode::Digit3 => self.pick(Tool::Troop(TroopKind::Sniper)),
             KeyCode::Digit4 => self.pick(Tool::Troop(TroopKind::Turret)),
+            KeyCode::Digit5 => self.pick(Tool::Troop(TroopKind::Depot)),
             KeyCode::KeyB => self.pick(Tool::Zone),
             KeyCode::KeyZ => self.pick(Tool::Wall),
             KeyCode::KeyG => self.pick(Tool::Gate),
@@ -297,13 +296,12 @@ impl Session {
             self.notice = Some(Notice::NoGates);
             return None;
         }
-        let defences = self.plan.defences();
         let start = BattleReport {
             census: Census {
                 healthy: self.plan.residents().len(),
                 ..Census::default()
             },
-            troops: defences.troops.clone(),
+            troops: planned_troops(&self.plan),
             barriers: Vec::new(),
             deployed: 0,
             is_over: false,
@@ -346,6 +344,14 @@ impl Session {
         battle.buy(kind, house, price);
         Some(Command::Deploy(kind, house))
     }
+}
+
+/// The troops as they are before the battle, with all their supply.
+fn planned_troops(plan: &Plan) -> Vec<Stationed> {
+    let troops = plan.defences().troops.iter();
+    troops
+        .map(|&(kind, house)| Stationed::full(kind, house))
+        .collect()
 }
 
 #[cfg(test)]

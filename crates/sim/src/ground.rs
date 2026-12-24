@@ -11,6 +11,7 @@ use crate::homes::Homes;
 use crate::places::Places;
 use crate::random::Random;
 use crate::skyline::Skyline;
+use crate::survey::count_arena_cells;
 use crate::walk_map::WalkMap;
 
 /// Tries to find a free doorstep for each person.
@@ -22,12 +23,16 @@ pub struct Ground {
     arena: Arena,
     map: WalkMap,
     skyline: Skyline,
+    /// Counted once: coverage is a part of them.
+    arena_cell_count: u32,
 }
 
 impl Ground {
     pub fn new(city: Arc<CityMap>, arena: Arena) -> Self {
+        let map = WalkMap::new(&city, arena);
         Self {
-            map: WalkMap::new(&city, arena),
+            arena_cell_count: count_arena_cells(arena, map.grid()),
+            map,
             skyline: Skyline::new(&city),
             city,
             arena,
@@ -36,6 +41,10 @@ impl Ground {
 
     pub fn arena(&self) -> Arena {
         self.arena
+    }
+
+    pub(crate) fn arena_cell_count(&self) -> u32 {
+        self.arena_cell_count
     }
 
     pub fn city(&self) -> &CityMap {

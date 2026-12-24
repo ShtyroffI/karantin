@@ -2,14 +2,38 @@
 
 use render::BarrierShape;
 use sim::crowd::Census;
-use sim::troops::TroopKind;
+use sim::troops::{Supply, TroopKind};
+
+/// A troop in a house and what it has left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stationed {
+    pub kind: TroopKind,
+    pub house: usize,
+    /// `None` until the city tells about the troop: it has all it came with.
+    pub supply: Option<Supply>,
+}
+
+impl Stationed {
+    pub fn full(kind: TroopKind, house: usize) -> Self {
+        Self {
+            kind,
+            house,
+            supply: None,
+        }
+    }
+
+    /// A depot shoots nothing, so it never lacks ammunition.
+    pub fn is_out_of_ammunition(&self) -> bool {
+        self.kind != TroopKind::Depot && self.supply.is_some_and(|supply| supply.left == 0)
+    }
+}
 
 /// What the city tells about a moment of the battle.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BattleReport {
     pub census: Census,
     /// The troops that are still alive.
-    pub troops: Vec<(TroopKind, usize)>,
+    pub troops: Vec<Stationed>,
     /// Walls and gates, the broken ones too. Empty before the city has told about them.
     pub barriers: Vec<BarrierShape>,
     /// How many of the bought troops the city has put into houses.
@@ -38,9 +62,10 @@ impl Battle {
     }
 
     /// Living troops and those the city has not heard about yet.
-    pub fn troops(&self) -> impl Iterator<Item = (TroopKind, usize)> {
+    pub fn troops(&self) -> impl Iterator<Item = Stationed> {
         let on_the_way = self.bought.iter().skip(self.report.deployed);
-        self.report.troops.iter().chain(on_the_way).copied()
+        let full = on_the_way.map(|&(kind, house)| Stationed::full(kind, house));
+        self.report.troops.iter().copied().chain(full)
     }
 
     pub fn buy(&mut self, kind: TroopKind, house: usize, price: u32) {

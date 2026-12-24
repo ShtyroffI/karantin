@@ -73,6 +73,8 @@ pub struct BattleState {
     /// Percent of residents still healthy.
     pub remaining: u32,
     pub zombies: usize,
+    /// How many shooting troops have nothing left to shoot with.
+    pub out_of_ammunition: usize,
     /// `None` during a pause.
     pub speed: Option<Speed>,
     /// `Some` while the strip with troops is open.

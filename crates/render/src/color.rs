@@ -72,6 +72,7 @@ pub const fn paint(paint: HousePaint) -> Vec3 {
         HousePaint::Troop(TroopKind::Sniper) => rgb(0xf0c846),
         HousePaint::Troop(TroopKind::Mortar) => rgb(0xcd96eb),
         HousePaint::Troop(TroopKind::Turret) => rgb(0x508cff),
+        HousePaint::Troop(TroopKind::Depot) => rgb(0xff8c28),
         HousePaint::Allowed => rgb(0xeef8ff),
         HousePaint::Forbidden => rgb(0xe8403c),
     }

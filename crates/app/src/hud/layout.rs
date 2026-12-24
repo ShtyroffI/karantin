@@ -124,13 +124,17 @@ fn top_plate(
 }
 
 fn census_plate(screen: &mut Screen, state: &BattleState, window: NSSize, measure: &Measure) {
-    let lines = [
+    let mut lines = vec![
         (
             format!("Осталось жителей {}%", state.remaining),
             TextStyle::Green,
         ),
         (format!("Зомби {}", state.zombies), TextStyle::Body),
     ];
+    if state.out_of_ammunition > 0 {
+        let silent = format!("Без патронов: {}", state.out_of_ammunition);
+        lines.push((silent, TextStyle::Warning));
+    }
     let size = plate_size(&lines, measure);
     let right = window.width - MARGIN;
     let frame = rect(

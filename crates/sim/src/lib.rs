@@ -1,4 +1,4 @@
-//! Game rules and the city model.
+//! The city model and the life in it.
 //!
 //! Every other crate depends on this one. It depends on none of them.
 

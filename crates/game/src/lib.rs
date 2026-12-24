@@ -7,7 +7,7 @@ mod refusal;
 mod tool;
 
 pub use outcome::Outcome;
-pub use plan::{LARGEST_COVERAGE, Plan};
+pub use plan::{LARGEST_COVERAGE, Plan, walls_with_corner};
 pub use prices::{BUDGET, Prices, troop_price, wall_price};
 pub use refusal::Refusal;
 pub use tool::Tool;

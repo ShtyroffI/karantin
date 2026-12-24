@@ -62,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "game",
  "glam",
@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "game"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "glam",
  "sim",
@@ -561,7 +561,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "map_import"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "glam",
  "ron",
@@ -1157,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "render"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "glam",
  "objc2 0.6.5",
@@ -1298,7 +1298,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sim"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "glam",
  "serde",

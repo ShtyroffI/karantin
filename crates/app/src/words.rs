@@ -1,7 +1,7 @@
 //! Russian words for what the game tells the player.
 
 use game::Refusal;
-use sim::troops::TroopKind;
+use sim::troops::{Supply, TroopKind};
 
 pub fn troop_name(kind: TroopKind) -> &'static str {
     match kind {
@@ -9,7 +9,43 @@ pub fn troop_name(kind: TroopKind) -> &'static str {
         TroopKind::Mortar => "Миномёт",
         TroopKind::Sniper => "Снайпер",
         TroopKind::Turret => "Турель",
+        TroopKind::Depot => "Склад",
     }
+}
+
+/// What a troop in a house is and has left: «Гарнизон, 7 бойцов, патроны 60%».
+pub fn troop_state(kind: TroopKind, fighters_in_house: u32, supply: Supply) -> String {
+    if kind == TroopKind::Depot {
+        return depot_state(supply);
+    }
+    let mut parts = vec![troop_name(kind).to_string()];
+    if kind == TroopKind::Garrison {
+        parts.push(fighters(fighters_in_house));
+    }
+    if supply.left == 0 {
+        parts.push("без патронов".to_string());
+    } else {
+        if supply.is_reloading {
+            parts.push("перезаряжается".to_string());
+        }
+        parts.push(format!("патроны {}%", percent_left(supply)));
+    }
+    parts.join(", ")
+}
+
+fn depot_state(Supply { left, full, .. }: Supply) -> String {
+    let name = troop_name(TroopKind::Depot);
+    if left == 0 {
+        format!("{name} пуст")
+    } else {
+        format!("{name}, ящиков {left} из {full}")
+    }
+}
+
+/// Rounded down, so that 100 means full, but never 0 while something is left.
+fn percent_left(Supply { left, full, .. }: Supply) -> u64 {
+    let percent = u64::from(left) * 100 / u64::from(full.max(1));
+    percent.max(u64::from(left > 0))
 }
 
 /// «1 боец», «2 бойца», «5 бойцов».
@@ -64,5 +100,55 @@ mod tests {
             ]
         );
         assert_eq!(plural(21, ["a", "b", "c"]), "a");
+    }
+
+    fn supply(left: u32, full: u32) -> Supply {
+        Supply {
+            left,
+            full,
+            is_reloading: false,
+        }
+    }
+
+    #[test]
+    fn a_shooter_tells_its_ammunition_in_percent() {
+        let garrison = |supply| troop_state(TroopKind::Garrison, 7, supply);
+        let reloading = Supply {
+            is_reloading: true,
+            ..supply(3, 5)
+        };
+
+        assert_eq!(garrison(supply(3, 5)), "Гарнизон, 7 бойцов, патроны 60%");
+        assert_eq!(
+            garrison(reloading),
+            "Гарнизон, 7 бойцов, перезаряжается, патроны 60%"
+        );
+        assert_eq!(
+            troop_state(TroopKind::Turret, 1, supply(0, 400)),
+            "Турель, без патронов"
+        );
+    }
+
+    #[test]
+    fn a_percent_is_zero_only_when_empty_and_a_hundred_only_when_full() {
+        let shown = [(1, 400), (399, 400), (400, 400)]
+            .map(|(left, full)| troop_state(TroopKind::Sniper, 1, supply(left, full)));
+
+        assert_eq!(
+            shown,
+            [
+                "Снайпер, патроны 1%",
+                "Снайпер, патроны 99%",
+                "Снайпер, патроны 100%"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_depot_tells_its_crates() {
+        let depot = |supply| troop_state(TroopKind::Depot, 1, supply);
+
+        assert_eq!(depot(supply(23, 40)), "Склад, ящиков 23 из 40");
+        assert_eq!(depot(supply(0, 40)), "Склад пуст");
     }
 }

@@ -2,6 +2,7 @@
 
 use glam::{IVec2, Vec2, Vec3};
 
+use crate::arena::Arena;
 use crate::barriers::Barriers;
 use crate::city::Area;
 use crate::defences::Defences;
@@ -70,34 +71,44 @@ impl Ground {
     }
 
     /// Part of the arena covered by the zones, from 0 to 1. Places covered twice count once.
+    ///
+    /// Only the cells of the zones are looked at, so it may be asked in every frame.
     pub fn coverage(&self, zones: &[Area]) -> f32 {
         let grid = self.map().grid();
-        let mut is_covered = vec![false; grid.cell_count()];
+        let mut is_marked = vec![false; grid.cell_count()];
+        let mut covered = 0_u32;
         for zone in zones {
-            grid.for_cells_in_area(zone, |cell| is_covered[cell] = true);
-        }
-        let (low, high) = self.arena_cells(grid);
-        let (mut covered, mut all) = (0_u32, 0_u32);
-        for row in low.y..=high.y {
-            for column in low.x..=high.x {
-                let position = IVec2::new(column, row);
-                if self.arena().contains(grid.center_of(position)) {
-                    all += 1;
-                    covered += u32::from(is_covered[grid.index_inside(position)]);
+            grid.for_cells_in_area(zone, |cell| {
+                if !is_marked[cell] {
+                    is_marked[cell] = true;
+                    covered += u32::from(self.arena().contains(grid.center(cell)));
                 }
-            }
+            });
         }
-        covered as f32 / all.max(1) as f32
+        covered as f32 / self.arena_cell_count().max(1) as f32
     }
 
     /// The first and the last column and row of the square around the arena.
     fn arena_cells(&self, grid: &Grid) -> (IVec2, IVec2) {
-        let arena = self.arena();
-        let first = grid.column_and_row(arena.center - arena.radius);
-        let last = grid.column_and_row(arena.center + arena.radius);
-        let end = grid.size() - 1;
-        (first.clamp(IVec2::ZERO, end), last.clamp(IVec2::ZERO, end))
+        square_around(self.arena(), grid)
     }
+}
+
+fn square_around(arena: Arena, grid: &Grid) -> (IVec2, IVec2) {
+    let first = grid.column_and_row(arena.center - arena.radius);
+    let last = grid.column_and_row(arena.center + arena.radius);
+    let end = grid.size() - 1;
+    (first.clamp(IVec2::ZERO, end), last.clamp(IVec2::ZERO, end))
+}
+
+/// How many cells have their centre in the arena.
+pub(crate) fn count_arena_cells(arena: Arena, grid: &Grid) -> u32 {
+    let (low, high) = square_around(arena, grid);
+    let in_row = |row| {
+        let is_inside = |&column: &i32| arena.contains(grid.center_of(IVec2::new(column, row)));
+        (low.x..=high.x).filter(is_inside).count() as u32
+    };
+    (low.y..=high.y).map(in_row).sum()
 }
 
 #[cfg(test)]
@@ -105,7 +116,6 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::arena::Arena;
     use crate::city::tests_support::{block, empty_city};
 
     fn ground() -> Ground {
@@ -149,5 +159,44 @@ mod tests {
         let everything = block(-500.0, -500.0, 500.0, 500.0);
         assert_eq!(ground.coverage(&[everything]), 1.0);
         assert_eq!(ground.coverage(&[]), 0.0);
+    }
+
+    /// The plain way: every cell of the square around the arena is looked at.
+    fn counted_cell_by_cell(ground: &Ground, zones: &[Area]) -> f32 {
+        let grid = ground.map().grid();
+        let mut is_covered = vec![false; grid.cell_count()];
+        for zone in zones {
+            grid.for_cells_in_area(zone, |cell| is_covered[cell] = true);
+        }
+        let (mut covered, mut all) = (0_u32, 0_u32);
+        for (cell, is_covered) in is_covered.into_iter().enumerate() {
+            if ground.arena().contains(grid.center(cell)) {
+                all += 1;
+                covered += u32::from(is_covered);
+            }
+        }
+        covered as f32 / all.max(1) as f32
+    }
+
+    #[test]
+    fn coverage_is_the_same_as_counted_cell_by_cell() {
+        let ground = ground();
+        let overlapping = [
+            block(0.0, -50.0, 120.0, 70.0),
+            block(60.0, 0.0, 200.0, 130.0),
+            block(60.0, 0.0, 200.0, 130.0),
+        ];
+        // Over the edge of the arena, over the edge of the map and wholly outside the arena.
+        let sticking_out = [
+            block(300.0, -100.0, 480.0, 100.0),
+            block(-700.0, -700.0, -100.0, 37.0),
+            block(420.0, 420.0, 480.0, 480.0),
+        ];
+
+        for zones in [&overlapping[..], &sticking_out[..]] {
+            let expected = counted_cell_by_cell(&ground, zones);
+            assert!(expected > 0.0);
+            assert_eq!(ground.coverage(zones), expected);
+        }
     }
 }

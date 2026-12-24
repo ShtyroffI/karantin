@@ -8,7 +8,7 @@ use super::screen::{BoxStyle, Measure, Screen, TextStyle, rect};
 use super::{HudButton, ShopState};
 
 const PART_OF_WINDOW: f64 = 0.22;
-/// Enough for four rows and the money under them.
+/// Enough for the five rows of troops. The money stands to the right of them.
 const SMALLEST_HEIGHT: f64 = 140.0;
 const EDGE: f64 = 3.0;
 const MARGIN: f64 = 14.0;
@@ -23,18 +23,22 @@ const INSET: f64 = 4.0;
 const MARK_SIZE: f64 = 9.0;
 const MARK_LEFT: f64 = 26.0;
 const NAME_AFTER_MARK_LEFT: f64 = 37.0;
-/// The money is this far down the strip, but never over the rows.
+/// The money is this far down the strip.
 const MONEY_AT: f64 = 0.65;
+/// In a low strip the money goes lower, to stay under this many rows. The other columns beside the
+/// middle are no taller; only the troops are, and the money stands aside of them.
+const ROWS_ABOVE_MONEY: f64 = 4.0;
 
 /// Widths of the columns in a wide window and in the smallest one.
 const WIDE_COLUMNS: [f64; 4] = [191.0, 158.0, 163.0, 171.0];
 const NARROW_COLUMNS: [f64; 4] = [180.0, 130.0, 115.0, 130.0];
 
-const TROOPS: [(TroopKind, &str, &str); 4] = [
+const TROOPS: [(TroopKind, &str, &str); 5] = [
     (TroopKind::Garrison, "[1]", "Гарнизон"),
     (TroopKind::Mortar, "[2]", "Миномёт"),
     (TroopKind::Sniper, "[3]", "Снайпер"),
     (TroopKind::Turret, "[4]", "Турель"),
+    (TroopKind::Depot, "[5]", "Склад"),
 ];
 const BUILDINGS: [(Tool, &str); 3] = [
     (Tool::Zone, "[B] Зона"),
@@ -214,7 +218,7 @@ fn middle(around: NSRect, size: NSSize) -> f64 {
 
 fn money(screen: &mut Screen, money: u32, window: NSSize, measure: &Measure) {
     let strip = height(window);
-    let under_rows = ROWS_TOP + 4.0 * ROW_STEP + TextStyle::Money.line_height() / 2.0;
+    let under_rows = ROWS_TOP + ROWS_ABOVE_MONEY * ROW_STEP + TextStyle::Money.line_height() / 2.0;
     let centre = window.height - strip + (strip * MONEY_AT).max(under_rows);
     screen.add_text(format!("${money}"), TextStyle::Money, measure, |size| {
         NSPoint::new(
