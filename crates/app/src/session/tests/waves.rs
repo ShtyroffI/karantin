@@ -2,10 +2,11 @@
 
 use game::{BUDGET, WAVES};
 use sim::barriers::Barrier;
-use sim::crowd::Aftermath;
+use sim::crowd::{Aftermath, STEPS_PER_SECOND};
 use sim::defences::{Wear, WornPiece};
 
 use super::*;
+use crate::defence::battle_crowd;
 use crate::session::Mend;
 
 /// Ends the battle with this many healthy people left in a city of this many.
@@ -66,7 +67,6 @@ fn three_won_waves_lead_to_the_end_and_back_to_the_start() {
     session.key(KeyCode::Space);
     finish(&mut session, 5000, WAVES[2].residents, Wear::default());
     assert_eq!(session.reward(), None);
-    assert_eq!(session.saved_in_all_waves(), 8000);
     assert_eq!(session.button(HudButton::Next), None);
     assert_eq!(session.button(HudButton::NewGame), Some(Command::StartOver));
 
@@ -74,7 +74,6 @@ fn three_won_waves_lead_to_the_end_and_back_to_the_start() {
     assert!(matches!(session.stage(), Stage::Preparation));
     assert_eq!((session.wave_number(), session.money()), (1, BUDGET));
     assert_eq!(session.plan().defences(), &Defences::default());
-    assert_eq!(session.saved_in_all_waves(), 0);
     assert!(spent > 0);
 }
 
@@ -184,4 +183,19 @@ fn the_battle_starts_with_what_the_troops_have_left() {
         panic!("expected one troop");
     };
     assert!(troop.is_out_of_ammunition());
+}
+
+#[test]
+fn the_battle_has_the_outbreaks_of_its_wave() {
+    let mut session = session();
+    win_and_go_on(&mut session, 1000);
+    let mut crowd = battle_crowd(&session, 1)();
+
+    // The outbreak starts after ten seconds, and nobody has turned yet.
+    for _ in 0..=10 * STEPS_PER_SECOND {
+        crowd.step();
+    }
+
+    assert_eq!(session.wave().outbreaks, 2);
+    assert_eq!(crowd.census().bitten, 2 * 5);
 }

@@ -505,3 +505,22 @@ fn worn_things_tell_their_price_and_look_worn() {
     assert_eq!((state.repair, state.refill), (None, None));
     assert_eq!(tip(&session, &at(-7.0, -99.0)), None);
 }
+
+#[test]
+fn a_mending_dearer_than_the_money_left_says_so() {
+    let rich = damaged();
+    let ground = rich.ground().clone();
+    let residents = rich.plan().residents().to_vec();
+    let defences = rich.plan().defences().clone();
+    let poor = game::Plan::with_money(ground.clone(), residents, defences, 0);
+    let session = Session::new(ground, poor, crate::world_clock::Speed::Normal);
+
+    assert_eq!(
+        tip(&session, &at(-7.0, -99.0)).as_deref(),
+        Some("Стена, прочность 40%, починить $4, не хватает денег")
+    );
+    assert_eq!(
+        tip(&session, &over(LARGE)).as_deref(),
+        Some("Турель, без патронов, бьёт на 68 м, пополнить $75, не хватает денег")
+    );
+}

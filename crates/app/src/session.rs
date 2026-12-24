@@ -9,13 +9,12 @@ mod mend;
 use std::sync::Arc;
 
 pub use mend::Mend;
-use mend::planned_troops;
 
 use game::{Outcome, Plan, Refusal, Tool, troop_price};
 use sim::crowd::Census;
 use sim::ground::Ground;
 use sim::survey::Survey;
-use sim::troops::TroopKind;
+use sim::troops::{Supply, TroopKind};
 use winit::keyboard::KeyCode;
 
 use crate::battle::{Battle, BattleReport, Stationed};
@@ -67,8 +66,6 @@ pub struct Session {
     notice: Option<Notice>,
     /// Counted from 0.
     wave: usize,
-    /// People saved in the waves before this one.
-    saved_before: usize,
 }
 
 impl Session {
@@ -87,7 +84,6 @@ impl Session {
             are_ranges_shown: false,
             notice: None,
             wave: 0,
-            saved_before: 0,
         }
     }
 
@@ -366,6 +362,24 @@ impl Session {
         battle.buy(kind, house, price);
         Some(Command::Deploy(kind, house))
     }
+}
+
+/// The troops as they are before the battle, with what they have left from the one before.
+fn planned_troops(ground: &Ground, plan: &Plan) -> Vec<Stationed> {
+    let defences = plan.defences();
+    let stationed = |&(kind, house): &(TroopKind, usize)| {
+        let left = defences.wear.troops.iter().find(|(of, _)| *of == house);
+        let supply = left.and_then(|&(_, left)| {
+            let footprint = &ground.house(house)?.footprint;
+            let full = kind.full_supply(kind.fighters(footprint.surface()));
+            Some(Supply { left, ..full })
+        });
+        Stationed {
+            supply,
+            ..Stationed::full(kind, house)
+        }
+    };
+    defences.troops.iter().map(stationed).collect()
 }
 
 #[cfg(test)]

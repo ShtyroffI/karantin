@@ -30,15 +30,6 @@ impl Session {
         WAVES.get(self.wave + 1).map(|wave| wave.surface)
     }
 
-    /// The people saved in all waves so far, this one too.
-    pub fn saved_in_all_waves(&self) -> usize {
-        let now = match &self.stage {
-            Stage::Result(_, outcome) if outcome.is_victory => outcome.saved,
-            _ => 0,
-        };
-        self.saved_before + now
-    }
-
     /// `None` unless a wave with a next one has been won.
     pub fn reward(&self) -> Option<Reward> {
         match &self.stage {
@@ -91,7 +82,6 @@ impl Session {
         residents.extend(ground.settle(newcomers, seed));
         let money = self.money() + reward.for_wave + reward.for_survivors;
         let plan = Plan::with_money(ground.clone(), residents, survived, money);
-        self.saved_before = self.saved_in_all_waves();
         self.open_preparation(wave, ground, plan);
     }
 
@@ -99,7 +89,6 @@ impl Session {
     pub fn start_over(&mut self, ground: Arc<Ground>, seed: u64) {
         let residents = ground.settle(WAVES[0].residents, seed);
         let plan = Plan::new(ground.clone(), residents);
-        self.saved_before = 0;
         self.open_preparation(0, ground, plan);
     }
 

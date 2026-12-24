@@ -13,6 +13,8 @@ pub enum Refusal {
     NoWall,
     /// Another gate is already here.
     GateTaken,
+    /// A gate would take a part of a damaged stretch of wall.
+    DamagedWall,
     NoHouse,
     HouseTooSmall,
     HouseTaken,

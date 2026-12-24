@@ -20,7 +20,8 @@ pub(crate) fn lost_metres(ground: &Ground, worn: &WornPiece) -> f32 {
 fn walls_worth(ground: &Ground, defences: &Defences) -> u32 {
     let all: Vec<Edge> = defences.edges().collect();
     let mut lost = vec![0.0; all.len()];
-    // A piece is paid for once, however many walls run over it.
+    // Each worn piece takes from one wall, the first it lies on. Walls over each other have
+    // pieces of their own, so their repairs add up.
     for worn in of_kind(defences, Barrier::Wall) {
         if let Some(wall) = all.iter().position(|&edge| worn.lies_on(edge)) {
             lost[wall] += lost_metres(ground, worn) * Prices::METRE_OF_WALL as f32;

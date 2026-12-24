@@ -158,7 +158,24 @@ impl Plan {
         if gates.any(|gate| gate.distance(place) < GATE_LENGTH) {
             return Err(Refusal::GateTaken);
         }
+        // Such a gate would be born damaged, though it costs the full price.
+        if self.is_damaged_under_gate(place) {
+            return Err(Refusal::DamagedWall);
+        }
         Ok(place)
+    }
+
+    fn is_damaged_under_gate(&self, place: Vec2) -> bool {
+        // A little less than half a gate, so that a piece that only meets its end does not count.
+        let reach = GATE_LENGTH / 2.0 - 0.05;
+        self.defences.edges().any(|edge| {
+            edge.distance(place) < ON_WALL
+                && self.defences.wear.walls.iter().any(|worn| {
+                    worn.kind == Barrier::Wall
+                        && worn.lies_on(edge)
+                        && worn.edge.distance(place) < reach
+                })
+        })
     }
 
     /// `place` must come from `gate_place`.

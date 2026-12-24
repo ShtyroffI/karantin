@@ -19,10 +19,6 @@ pub fn state(session: &Session, outcome: Outcome) -> ResultState {
         vec![(HudButton::Next, "Дальше")]
     } else if outcome.is_victory {
         lines.push("Все волны отбиты!".to_string());
-        lines.push(format!(
-            "Спасено за все волны: {}",
-            session.saved_in_all_waves()
-        ));
         vec![(HudButton::NewGame, "Начать сначала")]
     } else {
         vec![

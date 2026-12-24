@@ -580,6 +580,10 @@ fn every_place_of_the_outbreak_infects_five_far_from_the_zones() {
         .filter(|person| person.health == Health::Bitten)
         .collect();
     assert_eq!(bitten.len(), 4 * FIRST_INFECTED);
+    // From one place they would all be neighbours.
+    let first = bitten[0].ground();
+    let spread = bitten.iter().map(|person| person.ground().distance(first));
+    assert!(spread.fold(0.0, f32::max) > OUTBREAK_DISTANCE);
     for person in bitten {
         assert!(crowd.distance_from_zones(person.ground()) > OUTBREAK_DISTANCE * 0.8);
     }

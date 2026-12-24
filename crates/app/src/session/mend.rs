@@ -1,11 +1,8 @@
 //! Repairs and refills in the preparation.
 
-use game::{Plan, Refusal, WornWall};
-use sim::ground::Ground;
-use sim::troops::{Supply, TroopKind};
+use game::WornWall;
 
 use super::{Session, Stage};
-use crate::battle::Stationed;
 use crate::builder::WALL_REACH_POINTS;
 use crate::hud::HudButton;
 use crate::pointer::Pointer;
@@ -44,7 +41,7 @@ impl Session {
             Some(Mend::Repair(wall)) => self.plan.repair_wall(wall.edge),
             None => return,
         };
-        self.take_mending(done);
+        self.take_change(done.map(|()| true));
     }
 
     pub(super) fn mend_all(&mut self, button: HudButton) {
@@ -55,28 +52,6 @@ impl Session {
             HudButton::RepairAll => self.plan.repair_all(),
             _ => self.plan.refill_all(),
         };
-        self.take_mending(done);
-    }
-
-    fn take_mending(&mut self, done: Result<(), Refusal>) {
         self.take_change(done.map(|()| true));
     }
-}
-
-/// The troops as they are before the battle, with what they have left from the one before.
-pub(super) fn planned_troops(ground: &Ground, plan: &Plan) -> Vec<Stationed> {
-    let defences = plan.defences();
-    let stationed = |&(kind, house): &(TroopKind, usize)| {
-        let left = defences.wear.troops.iter().find(|(of, _)| *of == house);
-        let supply = left.and_then(|&(_, left)| {
-            let footprint = &ground.house(house)?.footprint;
-            let full = kind.full_supply(kind.fighters(footprint.surface()));
-            Some(Supply { left, ..full })
-        });
-        Stationed {
-            supply,
-            ..Stationed::full(kind, house)
-        }
-    };
-    defences.troops.iter().map(stationed).collect()
 }

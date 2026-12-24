@@ -115,14 +115,8 @@ impl DefencePlay {
     }
 
     fn start_battle(&mut self) {
-        let ground = self.session.ground().clone();
-        let residents = self.session.plan().residents().to_vec();
-        let defences = self.session.plan().defences().clone();
-        let outbreaks = self.session.wave().outbreaks;
         let seed = (self.new_seed)();
-        self.world = Some(World::start(move || {
-            Crowd::new(ground, &residents, &defences, seed).with_outbreaks(outbreaks)
-        }));
+        self.world = Some(World::start(battle_crowd(&self.session, seed)));
     }
 
     /// Shows the next moment of the battle if its time has come and it is ready.
@@ -214,6 +208,15 @@ impl DefencePlay {
         }
         Ok(())
     }
+}
+
+/// Makes the crowd of a battle of this session. That takes a while, so the caller chooses when.
+pub fn battle_crowd(session: &Session, seed: u64) -> impl FnOnce() -> Crowd + Send + use<> {
+    let ground = session.ground().clone();
+    let residents = session.plan().residents().to_vec();
+    let defences = session.plan().defences().clone();
+    let outbreaks = session.wave().outbreaks;
+    move || Crowd::new(ground, &residents, &defences, seed).with_outbreaks(outbreaks)
 }
 
 impl Play for DefencePlay {

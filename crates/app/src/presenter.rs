@@ -330,10 +330,15 @@ fn wall_price(session: &Session, edges: &[Edge]) -> u32 {
 
 fn wall_tip(session: &Session, edges: &[Edge]) -> String {
     let price = wall_price(session, edges);
+    with_shortage(session, format!("Стена: ${price}"), price)
+}
+
+/// Adds that the money left is not enough for this price, if it is not.
+fn with_shortage(session: &Session, tip: String, price: u32) -> String {
     if price > session.money() {
-        format!("Стена: ${price}, не хватает денег")
+        format!("{tip}, не хватает денег")
     } else {
-        format!("Стена: ${price}")
+        tip
     }
 }
 

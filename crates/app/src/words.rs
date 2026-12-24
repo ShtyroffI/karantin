@@ -98,6 +98,7 @@ pub fn refusal(refusal: Refusal) -> &'static str {
         Refusal::NotAZone => "Для зоны нужны хотя бы три угла",
         Refusal::NoWall => "Здесь нет стены",
         Refusal::GateTaken => "Здесь уже есть ворота",
+        Refusal::DamagedWall => "Сначала почините стену",
         Refusal::NoHouse => "Здесь нет дома",
         Refusal::HouseTooSmall => "Дом слишком мал",
         Refusal::HouseTaken => "Дом занят",

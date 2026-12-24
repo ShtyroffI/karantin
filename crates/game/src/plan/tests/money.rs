@@ -176,3 +176,17 @@ fn a_sold_wall_takes_its_damage_with_it() {
     assert_eq!(plan.money(), worth);
     assert_eq!(plan.defences().wear.walls, []);
 }
+
+#[test]
+fn a_gate_does_not_take_a_part_of_a_damaged_wall() {
+    // The southern wall is damaged over its first 12 m.
+    let mut plan = after_battle(&built(), wear(0.5, SHOTS), 700);
+    let gate_at = |plan: &Plan, x| plan.gate_place(Vec2::new(x, -100.0), 1.0);
+
+    assert_eq!(gate_at(&plan, -91.0), Err(Refusal::DamagedWall));
+    assert_eq!(gate_at(&plan, -85.0), Err(Refusal::DamagedWall));
+    assert!(gate_at(&plan, -83.0).is_ok());
+
+    plan.repair_all().unwrap();
+    assert!(gate_at(&plan, -91.0).is_ok());
+}
