@@ -4,18 +4,22 @@
 
 pub mod arena;
 pub mod barriers;
+mod cell_set;
 pub mod city;
 pub mod crowd;
 pub mod defences;
+mod distance;
 mod flow_field;
 mod grid;
 pub mod ground;
 mod homes;
 mod hunt;
 mod neighbours;
+mod outlying;
 pub mod person;
 mod places;
 mod random;
+
 mod refuge;
 mod sight;
 pub mod skyline;

@@ -1,5 +1,6 @@
 //! Chooses the places people walk to: parks and large buildings all over the map.
 
+use std::f32::consts::PI;
 use std::iter;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -13,9 +14,13 @@ use crate::walk_map::{WalkMap, Walker};
 
 /// Places of one kind stand apart, so that every part of the city gets its own. In metres.
 const GAP_BETWEEN_NEAR: f32 = 170.0;
-const GAP_BETWEEN_FAR: f32 = 900.0;
+/// The far places keep about this number however large the arena is: each is known everywhere,
+/// so their memory grows with the surface as it is.
+const FAR_PLACES: f32 = 13.0;
+/// Greedy choice of places that keep a gap puts about this many on a square with that side.
+const PLACES_PER_SQUARE_GAP: f32 = 0.9;
 /// Walking distance from which people come to a near place, in metres.
-const NEAR_REACH: f32 = 600.0;
+const NEAR_REACH: f32 = 400.0;
 /// Every thread needs memory for the whole map, so there are not too many of them.
 const SEARCH_THREADS: usize = 4;
 /// How far the entrance may be from the middle of a building.
@@ -42,7 +47,8 @@ impl Places {
             cells.map(move |cell| Destination { cell, reach })
         };
         // Far places take the longest, so they go first and do not keep the others waiting.
-        let mut destinations: Vec<Destination> = choose(GAP_BETWEEN_FAR, f32::INFINITY).collect();
+        let gap = gap_between_far(city, arena);
+        let mut destinations: Vec<Destination> = choose(gap, f32::INFINITY).collect();
         let far_count = destinations.len();
         destinations.extend(choose(GAP_BETWEEN_NEAR, NEAR_REACH));
 
@@ -50,6 +56,13 @@ impl Places {
         let near = far.split_off(far_count);
         Self { near, far }
     }
+}
+
+/// In metres.
+fn gap_between_far(city: &CityMap, arena: Arena) -> f32 {
+    let circle = PI * arena.radius * arena.radius;
+    let surface = circle.min(city.size.x * city.size.y);
+    (surface * PLACES_PER_SQUARE_GAP / FAR_PLACES).sqrt()
 }
 
 pub struct Destination {
@@ -156,6 +169,56 @@ mod tests {
             assert!(map.open_cell_at(place.center).is_some());
             let beside = map.open_cell_at(place.center - Vec2::X * 100.0).unwrap();
             assert!(place.way.direction(beside).is_some());
+        }
+    }
+
+    /// Houses of different sizes every 100 metres.
+    fn town(side: f32) -> CityMap {
+        let count = (side / 100.0) as u16;
+        let houses = (0..count).flat_map(|x| (0..count).map(move |y| (x, y)));
+        let buildings = houses.map(|(x, y)| {
+            let west = f32::from(x) * 100.0 - side / 2.0 + 20.0;
+            let south = f32::from(y) * 100.0 - side / 2.0 + 20.0;
+            let width = 20.0 + f32::from((x * 7 + y * 13) % 31);
+            Building {
+                footprint: block(west, south, west + width, south + 30.0),
+                height: 10.0,
+            }
+        });
+        CityMap {
+            buildings: buildings.collect(),
+            ..empty_city(side)
+        }
+    }
+
+    #[test]
+    fn far_places_are_as_many_in_a_large_arena_as_in_a_small_one() {
+        let city = town(4400.0);
+
+        for surface in [1e6, 3e6, 16e6] {
+            let arena = Arena::with_surface(Vec2::ZERO, surface);
+            let map = WalkMap::new(&city, arena);
+            let areas = popular_areas(&city, arena);
+            let count = popular_cells(&areas, &map, gap_between_far(&city, arena)).len();
+
+            assert!((9..=18).contains(&count), "{surface}: {count}");
+        }
+    }
+
+    #[test]
+    fn everybody_has_a_near_place() {
+        let city = town(1000.0);
+        let map = WalkMap::new(&city, Arena::everywhere());
+        let near = Places::new(&city, Arena::everywhere(), &map).near;
+
+        for cell in (0..map.grid().cell_count()).filter(|&cell| map.is_open(cell)) {
+            let is_at = |place: &Place| place.center == map.grid().center(cell);
+            assert!(
+                near.iter()
+                    .any(|place| is_at(place) || place.way.direction(cell).is_some()),
+                "{}",
+                map.grid().center(cell)
+            );
         }
     }
 

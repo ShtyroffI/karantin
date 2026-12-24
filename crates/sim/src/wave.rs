@@ -1,7 +1,11 @@
 //! A wave that runs over the open cells and measures the way back to where it started.
 
+use std::mem;
+
 use glam::Vec2;
 
+use crate::cell_set::CellSet;
+use crate::distance::{Distance, Distances};
 use crate::grid::CELL;
 use crate::walk_map::{WalkMap, Walker};
 
@@ -14,11 +18,13 @@ const SMALLEST_GAIN: f32 = 0.1;
 
 /// Keeps its memory between runs, because clearing millions of cells would take longer than a run.
 pub struct Wave {
-    /// Lengths of the shortest ways to a start, in cells. Infinite where the wave has not come.
-    distances: Vec<f32>,
-    reached: Vec<usize>,
+    /// Lengths of the shortest ways to a start.
+    distances: Distances,
+    reached: CellSet,
     /// Cells from which the wave runs on, sorted by the whole part of their distance.
-    rings: Vec<Vec<usize>>,
+    rings: Vec<Vec<u32>>,
+    /// Emptied rings, to be filled again.
+    spare_rings: Vec<Vec<u32>>,
     /// The ring that the wave has come to.
     ring: usize,
 }
@@ -26,9 +32,10 @@ pub struct Wave {
 impl Wave {
     pub fn new(map: &WalkMap) -> Self {
         Self {
-            distances: vec![f32::INFINITY; map.grid().cell_count()],
-            reached: Vec::new(),
+            distances: Distances::new(map.grid().cell_count()),
+            reached: CellSet::new(map.grid().cell_count()),
             rings: Vec::new(),
+            spare_rings: Vec::new(),
             ring: 0,
         }
     }
@@ -63,27 +70,25 @@ impl Wave {
     }
 
     /// Turns the ways to a danger into the ways out of it. They lead away from the danger
-    /// and out of dead ends, up to where the wave of the danger ends.
+    /// and out of dead ends, up to where the wave of the danger ends. The danger must be a
+    /// wave of a short reach.
     pub fn spread_away_from(&mut self, map: &WalkMap, danger: &Wave) {
         self.clear();
-        let farthest = danger
-            .reached
-            .iter()
-            .map(|&cell| danger.distances[cell])
-            .fold(0.0, f32::max);
-        for &cell in &danger.reached {
-            let start = (farthest - danger.distances[cell]) * ESCAPE_WEIGHT;
+        let distance = |cell| danger.distances.get(cell).short_cells();
+        let farthest = danger.reached().map(distance).fold(0.0, f32::max);
+        for cell in danger.reached() {
+            let start = (farthest - distance(cell)) * ESCAPE_WEIGHT;
             self.shorten(cell, start);
         }
         self.run(map, Walker::Healthy, |cell, _| {
-            danger.distances[cell].is_finite()
+            !danger.distances.get(cell).is_none()
         });
     }
 
     pub fn clear(&mut self) {
-        for cell in self.reached.drain(..) {
-            self.distances[cell] = f32::INFINITY;
-        }
+        let distances = &mut self.distances;
+        self.reached
+            .drain(|cell| distances.set(cell, Distance::NONE));
         // An unfinished wave leaves cells behind.
         self.rings.clear();
         self.ring = 0;
@@ -102,27 +107,32 @@ impl Wave {
         self.run_on(map, walker, most_cells, &|_, _| true)
     }
 
-    pub fn reached(&self) -> &[usize] {
-        &self.reached
+    pub fn reached(&self) -> impl Iterator<Item = usize> + Clone {
+        self.reached.iter()
     }
 
     /// Metres of walking to the nearest start. `None` where the wave has not come.
+    /// Only for waves that reach less than 1000 m.
     pub fn distance(&self, cell: usize) -> Option<f32> {
-        let distance = self.distances[cell];
-        distance.is_finite().then_some(distance * CELL)
+        let distance = self.distances.get(cell);
+        (!distance.is_none()).then(|| distance.short_cells() * CELL)
     }
 
     /// A unit vector along the way to the nearest start. `None` at a start and where the wave
     /// has not come.
     pub fn direction(&self, map: &WalkMap, cell: usize) -> Option<Vec2> {
-        let here = self.distances[cell];
-        if here.is_infinite() {
+        let here = self.distances.get(cell);
+        if here.is_none() {
             return None;
         }
         let steps = map.grid().steps_to_neighbours();
-        let [east, north, west, south] = self.neighbour_distances(cell, steps);
+        let [east, north, west, south] = steps.map(|step| {
+            self.distances
+                .get(cell.wrapping_add_signed(step))
+                .cells_beyond(here)
+        });
         // Only neighbours closer to the start count, so the way never leads into a house.
-        let gain = |distance: f32| (here - distance).max(0.0);
+        let gain = |beyond: f32| (-beyond).max(0.0);
         let along = |positive: f32, negative: f32| {
             if positive < negative {
                 gain(positive)
@@ -151,7 +161,11 @@ impl Wave {
             self.leave_ring(map, walker, may_enter);
             self.ring += 1;
         }
-        self.ring == self.rings.len()
+        let has_ended = self.ring == self.rings.len();
+        if has_ended {
+            self.spare_rings.clear();
+        }
+        has_ended
     }
 
     /// Goes from all cells of the current ring to their neighbours.
@@ -163,50 +177,65 @@ impl Wave {
     ) {
         let steps = map.grid().steps_to_neighbours();
         let ring = self.ring;
+        let near = ring as f32;
         // The oldest cells go first: they are the nearest, and fewer cells change twice.
         let mut next = 0;
         while let Some(&cell) = self.rings[ring].get(next) {
             next += 1;
-            let is_done_already = self.distances[cell] < ring as f32;
+            let cell = cell as usize;
+            let is_done_already = self.distances.get(cell).cells_near(near) < near;
             if is_done_already {
                 continue;
             }
             for step in steps {
                 let neighbour = cell.wrapping_add_signed(step);
                 // Most neighbours are behind the wave, and this is a quick way to see it.
-                if self.distances[neighbour] <= self.distances[cell] {
+                if self
+                    .distances
+                    .get(neighbour)
+                    .is_within(self.distances.get(cell))
+                {
                     continue;
                 }
                 let Some(toll) = map.toll(walker, neighbour) else {
                     continue;
                 };
                 let distance = self.distance_from_neighbours(neighbour, steps) + toll;
-                if distance + SMALLEST_GAIN < self.distances[neighbour]
+                if distance + SMALLEST_GAIN < self.distances.get(neighbour).cells_near(near)
                     && may_enter(neighbour, distance)
                 {
                     self.shorten(neighbour, distance);
                 }
             }
         }
-        self.rings[ring].clear();
+        let mut done = mem::take(&mut self.rings[ring]);
+        done.clear();
+        self.spare_rings.push(done);
     }
 
     fn shorten(&mut self, cell: usize, distance: f32) {
-        if self.distances[cell].is_infinite() {
-            self.reached.push(cell);
-        }
-        self.distances[cell] = distance;
+        self.reached.insert(cell);
+        self.distances.set(cell, Distance::new(distance));
         let ring = distance as usize;
         if ring >= self.rings.len() {
             self.rings.resize_with(ring + 1, Vec::new);
         }
-        self.rings[ring].push(cell);
+        if self.rings[ring].capacity() == 0 {
+            self.rings[ring] = self.spare_rings.pop().unwrap_or_default();
+        }
+        self.rings[ring].push(cell as u32);
     }
 
     /// Solves the equation of a straight wave front, so that ways may run at any angle and not
     /// only along the rows of cells. The result is never less than the distances it comes from.
+    /// The wave reaches only open cells, and those are never on the edge of the grid.
     fn distance_from_neighbours(&self, cell: usize, steps: [isize; 4]) -> f32 {
-        let [east, north, west, south] = self.neighbour_distances(cell, steps);
+        let near = self.ring as f32;
+        let [east, north, west, south] = steps.map(|step| {
+            self.distances
+                .get(cell.wrapping_add_signed(step))
+                .cells_near(near)
+        });
         let (x, y) = (east.min(west), north.min(south));
         let difference = x - y;
         if difference.abs() < 1.0 {
@@ -214,11 +243,6 @@ impl Wave {
         } else {
             x.min(y) + 1.0
         }
-    }
-
-    /// The wave reaches only open cells, and those are never on the edge of the map.
-    fn neighbour_distances(&self, cell: usize, steps: [isize; 4]) -> [f32; 4] {
-        steps.map(|step| self.distances[cell.wrapping_add_signed(step)])
     }
 }
 
@@ -336,6 +360,26 @@ mod tests {
 
         assert!(pauses > 10, "{pauses}");
         assert_eq!(whole.distances, parts.distances);
+    }
+
+    #[test]
+    fn a_way_longer_than_the_stored_numbers_is_still_followed() {
+        let map = WalkMap::new(&empty_city(2400.0), Arena::everywhere());
+        let mut wave = Wave::new(&map);
+        wave.start_far([cell(&map, -1100.0, 1.0)].into_iter());
+        while !wave.continue_far(&map, Walker::Healthy, 10_000) {}
+
+        for x in [-600.0, -75.0, 400.0, 1100.0] {
+            let direction = wave.direction(&map, cell(&map, x, 1.0)).unwrap();
+            assert!(direction.x < -0.99, "{x}: {direction}");
+        }
+        wave.spread(
+            &map,
+            Walker::Healthy,
+            [cell(&map, 0.0, 0.0)].into_iter(),
+            20.0,
+        );
+        assert_eq!(wave.distance(cell(&map, 400.0, 1.0)), None);
     }
 
     #[test]

@@ -106,9 +106,10 @@ impl Crowd {
         let barriers = Barriers::new(&mut map, defences);
         let surroundings = Surroundings::new(&map, defences);
         let mut crowd = Self {
-            hunt: Hunt::new(&map, ground.city().size),
             places: ground.places(&map),
             rooms: surroundings.rooms(&map),
+            // After the searches for places, so that it can take over the memory they used.
+            hunt: Hunt::new(&map, ground.city().size),
             map: Arc::new(map),
             barriers,
             surroundings,

@@ -99,6 +99,28 @@ impl Area {
         std::iter::once(self.outline.as_slice()).chain(self.holes.iter().map(Vec::as_slice))
     }
 
+    /// The south-west and north-east corners of the rectangle around the outline.
+    pub fn bounds(&self) -> (Vec2, Vec2) {
+        let corners = self.outline.iter();
+        corners.fold(
+            (Vec2::INFINITY, Vec2::NEG_INFINITY),
+            |(low, high), &corner| (low.min(corner), high.max(corner)),
+        )
+    }
+
+    /// Tells whether the point lies in the outline and not in a hole.
+    pub fn contains(&self, point: Vec2) -> bool {
+        let edges = self.rings().flat_map(|ring| {
+            (0..ring.len()).map(move |index| (ring[index], ring[(index + 1) % ring.len()]))
+        });
+        // A ray to the east crosses the borders an odd number of times from inside.
+        let crossings = edges.filter(|(start, end)| {
+            (start.y > point.y) != (end.y > point.y)
+                && point.x < start.x + (point.y - start.y) / (end.y - start.y) * (end.x - start.x)
+        });
+        crossings.count() % 2 == 1
+    }
+
     /// The average of the corners.
     pub fn middle(&self) -> Vec2 {
         self.outline.iter().sum::<Vec2>() / self.outline.len() as f32

@@ -1,5 +1,6 @@
 //! The safe zones as residents see them: who hears of them, the ways in and the places inside.
 
+use crate::cell_set::CellSet;
 use crate::city::Area;
 use crate::defences::{Defences, edges};
 use crate::flow_field::{FlowField, WayFinder};
@@ -21,29 +22,29 @@ const SMALLEST_PART: f32 = 200.0;
 
 /// Which part of the map belongs to the zones and which is near them.
 pub struct Surroundings {
-    is_inside: Vec<bool>,
-    is_near: Vec<bool>,
+    inside: CellSet,
+    near: CellSet,
     way_in: FlowField,
 }
 
 impl Surroundings {
     /// Expects the walls and gates to stand on the map already.
     pub fn new(map: &WalkMap, defences: &Defences) -> Self {
-        let is_inside = cells_inside(map, &defences.zones);
+        let inside = cells_inside(map, &defences.zones);
         Self {
-            is_near: cells_near(map, &defences.zones),
-            way_in: way_in(map, &is_inside),
-            is_inside,
+            near: cells_near(map, &defences.zones),
+            way_in: way_in(map, &inside),
+            inside,
         }
     }
 
     pub fn is_inside(&self, cell: usize) -> bool {
-        self.is_inside[cell]
+        self.inside.contains(cell)
     }
 
     /// Tells whether residents on this cell go to a zone without being asked twice.
     pub fn hears(&self, cell: usize) -> bool {
-        self.is_near[cell] && self.way_in.direction(cell).is_some()
+        self.near.contains(cell) && self.way_in.direction(cell).is_some()
     }
 
     /// Leads to the nearest zone. No directions inside a zone and where no way leads to one.
@@ -53,7 +54,7 @@ impl Surroundings {
 
     /// Must be called when a wall has fallen: a hole is a way in too.
     pub fn find_way_in(&mut self, map: &WalkMap) {
-        self.way_in = way_in(map, &self.is_inside);
+        self.way_in = way_in(map, &self.inside);
     }
 
     /// Places all over the zones, with ways that never leave them.
@@ -76,20 +77,18 @@ impl Surroundings {
     /// Cells of the zones split into those between which one can walk without leaving them.
     fn parts(&self, map: &WalkMap) -> Vec<Vec<usize>> {
         let is_free = |cell| self.is_inside(cell) && map.is_open_for(Walker::Infected, cell);
-        let mut is_taken = vec![false; self.is_inside.len()];
+        let mut taken = CellSet::new(map.grid().cell_count());
         let mut parts = Vec::new();
-        for first in self.cells() {
-            if is_taken[first] || !is_free(first) {
+        for first in self.inside.iter() {
+            if !is_free(first) || !taken.insert(first) {
                 continue;
             }
-            is_taken[first] = true;
             let mut part = vec![first];
             let mut reached = 0;
             while let Some(&cell) = part.get(reached) {
                 reached += 1;
                 for next in map.open_neighbours(cell) {
-                    if is_free(next) && !is_taken[next] {
-                        is_taken[next] = true;
+                    if is_free(next) && taken.insert(next) {
                         part.push(next);
                     }
                 }
@@ -98,10 +97,6 @@ impl Surroundings {
             parts.push(part);
         }
         parts
-    }
-
-    fn cells(&self) -> impl Iterator<Item = usize> {
-        (0..self.is_inside.len()).filter(|&cell| self.is_inside[cell])
     }
 }
 
@@ -119,33 +114,36 @@ fn spread_out(map: &WalkMap, part: &[usize]) -> Vec<usize> {
 }
 
 /// Cells of the zones where people can stand.
-pub fn cells_inside(map: &WalkMap, zones: &[Area]) -> Vec<bool> {
-    let mut is_inside = vec![false; map.grid().cell_count()];
+pub fn cells_inside(map: &WalkMap, zones: &[Area]) -> CellSet {
+    let mut inside = CellSet::new(map.grid().cell_count());
     for zone in zones {
         map.grid().for_cells_in_area(zone, |cell| {
-            is_inside[cell] = map.is_open(cell) && map.barrier(cell).is_none();
+            if map.is_open(cell) && map.barrier(cell).is_none() {
+                inside.insert(cell);
+            }
         });
     }
-    is_inside
+    inside
 }
 
-fn cells_near(map: &WalkMap, zones: &[Area]) -> Vec<bool> {
-    let mut is_near = vec![false; map.grid().cell_count()];
+fn cells_near(map: &WalkMap, zones: &[Area]) -> CellSet {
+    let mut near = CellSet::new(map.grid().cell_count());
     for edge in zones.iter().flat_map(|zone| edges(zone.outline())) {
         let path = [edge.start, edge.end];
-        map.grid()
-            .for_cells_on_path(&path, HEARING * 2.0, |cell| is_near[cell] = true);
+        map.grid().for_cells_on_path(&path, HEARING * 2.0, |cell| {
+            near.insert(cell);
+        });
     }
-    is_near
+    near
 }
 
-fn way_in(map: &WalkMap, is_inside: &[bool]) -> FlowField {
+fn way_in(map: &WalkMap, inside: &CellSet) -> FlowField {
     let is_at_the_edge =
-        |&cell: &usize| is_inside[cell] && map.open_neighbours(cell).any(|next| !is_inside[next]);
+        |&cell: &usize| map.open_neighbours(cell).any(|next| !inside.contains(next));
     // Starting only from the edge keeps the wave short.
-    let goals = (0..is_inside.len()).filter(is_at_the_edge);
+    let goals = inside.iter().filter(is_at_the_edge);
     WayFinder::new(map, Walker::Healthy).find_within(goals, |cell, distance| {
-        !is_inside[cell] && distance <= RETURN_REACH + CELL
+        !inside.contains(cell) && distance <= RETURN_REACH + CELL
     })
 }
 

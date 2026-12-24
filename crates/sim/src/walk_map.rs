@@ -1,5 +1,7 @@
 //! Tells where people can walk.
 
+use std::collections::VecDeque;
+
 use glam::Vec2;
 
 use crate::arena::Arena;
@@ -31,6 +33,9 @@ impl Cell {
     const WALL: u8 = 4;
     const GATE: u8 = 8;
     const BARRIERS: u8 = Self::WALL | Self::GATE;
+    /// Used only while the map is being made.
+    const SEEN: u8 = 16;
+    const KEPT: u8 = 32;
 
     fn new(surface: Surface) -> Self {
         Self(match surface {
@@ -78,7 +83,9 @@ impl WalkMap {
     /// bridges lead over anything. The edge of the map is closed, so every open cell has
     /// four neighbours. Everything outside the arena is closed too.
     pub fn new(city: &CityMap, arena: Arena) -> Self {
-        let grid = Grid::new(city.size);
+        let (low, high) = arena.bounds();
+        // One cell more, so that the closed edge of the grid takes nothing from the arena.
+        let grid = Grid::covering(city.size, low - CELL, high + CELL);
         let mut surfaces = vec![Surface::Ground; grid.cell_count()];
 
         for wall in &city.walls {
@@ -115,42 +122,47 @@ impl WalkMap {
     }
 
     /// Islands and closed yards would be traps: nobody could get there or leave.
+    ///
+    /// Marks the cells themselves, because lists of millions of cells would take much memory.
     fn close_all_but_the_largest_part(&mut self) {
-        let mut is_seen = vec![false; self.cells.len()];
-        let mut largest = Vec::new();
+        let mut queue = VecDeque::new();
+        let (mut largest_start, mut largest_size) = (None, 0);
         for start in 0..self.cells.len() {
-            if self.is_open(start) && !is_seen[start] {
-                let part = self.connected_part(start, &mut is_seen);
-                if part.len() > largest.len() {
-                    largest = part;
-                }
+            let size = self.mark_part(start, Cell::SEEN, &mut queue);
+            if size > largest_size {
+                (largest_start, largest_size) = (Some(start), size);
             }
         }
-        let mut is_kept = vec![false; self.cells.len()];
-        for cell in largest {
-            is_kept[cell] = true;
+        if let Some(start) = largest_start {
+            self.mark_part(start, Cell::KEPT, &mut queue);
         }
-        for (cell, is_kept) in self.cells.iter_mut().zip(is_kept) {
-            if !is_kept {
-                *cell = Cell::new(Surface::Closed);
-            }
+        for cell in &mut self.cells {
+            *cell = if cell.has(Cell::KEPT) {
+                Cell(cell.0 & !(Cell::SEEN | Cell::KEPT))
+            } else {
+                Cell::new(Surface::Closed)
+            };
         }
     }
 
-    fn connected_part(&self, start: usize, is_seen: &mut [bool]) -> Vec<usize> {
-        is_seen[start] = true;
-        let mut part = vec![start];
-        let mut next = 0;
-        while next < part.len() {
-            for neighbour in self.open_neighbours(part[next]) {
-                if !is_seen[neighbour] {
-                    is_seen[neighbour] = true;
-                    part.push(neighbour);
-                }
+    /// Gives the sign to all open cells connected to the start that lack it. Returns their number.
+    fn mark_part(&mut self, start: usize, sign: u8, queue: &mut VecDeque<u32>) -> usize {
+        let mut size = 0;
+        self.mark(start, sign, queue);
+        while let Some(cell) = queue.pop_front() {
+            size += 1;
+            for next in self.grid.neighbours(cell as usize).into_iter().flatten() {
+                self.mark(next, sign, queue);
             }
-            next += 1;
         }
-        part
+        size
+    }
+
+    fn mark(&mut self, cell: usize, sign: u8, queue: &mut VecDeque<u32>) {
+        if self.is_open(cell) && !self.cells[cell].has(sign) {
+            self.cells[cell].0 |= sign;
+            queue.push_back(cell as u32);
+        }
     }
 
     pub fn grid(&self) -> &Grid {
@@ -380,6 +392,41 @@ mod tests {
 
         assert!(is_open(&map, -20.0, 18.0));
         assert!(!is_open(&map, 5.0, 0.0));
+    }
+
+    #[test]
+    fn the_grid_of_an_arena_far_from_the_centre_covers_only_the_arena() {
+        let arena = Arena {
+            center: Vec2::new(300.0, -200.0),
+            radius: 50.0,
+        };
+        let map = WalkMap::new(&empty_city(1000.0), arena);
+
+        assert!(map.grid().size().max_element() <= 53);
+        for (x, y) in [
+            (251.0, -200.0),
+            (349.0, -200.0),
+            (300.0, -151.0),
+            (300.0, -249.0),
+        ] {
+            assert!(is_open(&map, x, y), "{x} {y}");
+        }
+        assert!(!is_open(&map, 0.0, 0.0));
+        assert_eq!(map.grid().cell_at(Vec2::ZERO), None);
+    }
+
+    #[test]
+    fn an_arena_that_sticks_out_of_the_map_ends_at_the_edge_of_the_map() {
+        let arena = Arena {
+            center: Vec2::new(50.0, 50.0),
+            radius: 30.0,
+        };
+        let map = WalkMap::new(&empty_city(100.0), arena);
+
+        assert!(map.grid().size().max_element() <= 17);
+        assert!(is_open(&map, 45.0, 45.0));
+        assert!(!is_open(&map, 49.0, 45.0), "the edge of the map is closed");
+        assert_eq!(map.grid().cell_at(Vec2::new(51.0, 45.0)), None);
     }
 
     #[test]

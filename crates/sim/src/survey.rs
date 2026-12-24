@@ -4,6 +4,7 @@ use glam::{IVec2, Vec2, Vec3};
 
 use crate::arena::Arena;
 use crate::barriers::Barriers;
+use crate::cell_set::CellSet;
 use crate::city::Area;
 use crate::defences::Defences;
 use crate::grid::{CELL, Grid};
@@ -75,12 +76,11 @@ impl Ground {
     /// Only the cells of the zones are looked at, so it may be asked in every frame.
     pub fn coverage(&self, zones: &[Area]) -> f32 {
         let grid = self.map().grid();
-        let mut is_marked = vec![false; grid.cell_count()];
+        let mut marked = CellSet::new(grid.cell_count());
         let mut covered = 0_u32;
         for zone in zones {
             grid.for_cells_in_area(zone, |cell| {
-                if !is_marked[cell] {
-                    is_marked[cell] = true;
+                if marked.insert(cell) {
                     covered += u32::from(self.arena().contains(grid.center(cell)));
                 }
             });
