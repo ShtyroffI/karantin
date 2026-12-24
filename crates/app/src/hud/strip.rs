@@ -5,7 +5,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use sim::troops::TroopKind;
 
 use super::screen::{BoxStyle, Measure, Screen, TextStyle, rect};
-use super::{HudButton, ShopState};
+use super::{HudButton, PreparationState, Price, ShopState};
 
 const PART_OF_WINDOW: f64 = 0.22;
 /// Enough for the five rows of troops. The money stands to the right of them.
@@ -29,9 +29,13 @@ const MONEY_AT: f64 = 0.65;
 /// middle are no taller; only the troops are, and the money stands aside of them.
 const ROWS_ABOVE_MONEY: f64 = 4.0;
 
-/// Widths of the columns in a wide window and in the smallest one.
+/// Of the column with repairs where it stands on its own.
+const REPAIR_WIDTH: f64 = 170.0;
+
+/// Widths of the columns in a wide window and in the smallest one. In the smallest one the view
+/// is wide enough for the repairs under it.
 const WIDE_COLUMNS: [f64; 4] = [191.0, 158.0, 163.0, 171.0];
-const NARROW_COLUMNS: [f64; 4] = [180.0, 130.0, 115.0, 130.0];
+const NARROW_COLUMNS: [f64; 4] = [180.0, 130.0, 150.0, 110.0];
 
 const TROOPS: [(TroopKind, &str, &str); 5] = [
     (TroopKind::Garrison, "[1]", "Гарнизон"),
@@ -93,16 +97,17 @@ fn columns(window: NSSize) -> [Column; 4] {
 /// The whole strip of the preparation.
 pub fn preparation(
     screen: &mut Screen,
-    shop: &ShopState,
-    are_ranges_shown: bool,
+    state: &PreparationState,
     window: NSSize,
     measure: &Measure,
 ) {
+    let shop = &state.shop;
     let [troops, building, view, battle] = columns(window);
     background(screen, window);
     troop_column(screen, troops, shop, true, measure);
     building_column(screen, building, shop, measure);
-    view_column(screen, view, are_ranges_shown, measure);
+    view_column(screen, view, state.are_ranges_shown, measure);
+    repair_column(screen, repair_place(building, view), state, measure);
     battle_column(screen, battle, measure);
     money(screen, shop.money, window, measure);
 }
@@ -167,6 +172,43 @@ fn view_column(screen: &mut Screen, column: Column, are_ranges_shown: bool, meas
     label(screen, row, INSET, "[C] Дальность", measure);
 }
 
+/// Beside the building where there is room for one more column, otherwise under the view.
+fn repair_place(building: Column, view: Column) -> Column {
+    let left = building.left + building.width + COLUMN_GAP;
+    if left + REPAIR_WIDTH + COLUMN_GAP <= view.left {
+        Column {
+            left,
+            width: REPAIR_WIDTH,
+            ..building
+        }
+    } else {
+        Column {
+            top: view.top + 2.0 * ROW_STEP,
+            ..view
+        }
+    }
+}
+
+/// Only what there is to do is listed, and without any of it there is no column.
+fn repair_column(screen: &mut Screen, column: Column, state: &PreparationState, measure: &Measure) {
+    let actions = [
+        (HudButton::RepairAll, "Починить всё", &state.repair),
+        (HudButton::RefillAll, "Пополнить всё", &state.refill),
+    ];
+    let offered = actions
+        .into_iter()
+        .filter_map(|(button, name, price)| Some((button, name, price.as_ref()?)));
+    for (index, (button, name, price)) in offered.enumerate() {
+        if index == 0 {
+            header(screen, column, "РЕМОНТ", measure);
+        }
+        let row = column.row(index);
+        screen.add_button(row, BoxStyle::Button, button);
+        label(screen, row, INSET, name, measure);
+        price_tag(screen, row, price, measure);
+    }
+}
+
 fn battle_column(screen: &mut Screen, column: Column, measure: &Measure) {
     header(screen, column, "К БОЮ", measure);
     let ready = column.area(0.0, READY_HEIGHT);
@@ -192,6 +234,11 @@ fn tool_row(screen: &mut Screen, row: NSRect, shop: &ShopState, tool: Tool, meas
     let Some((_, price)) = shop.prices.0.iter().find(|(priced, _)| *priced == tool) else {
         return;
     };
+    price_tag(screen, row, price, measure);
+}
+
+/// On the right of a button.
+fn price_tag(screen: &mut Screen, row: NSRect, price: &Price, measure: &Measure) {
     let style = if price.is_affordable {
         TextStyle::Price
     } else {

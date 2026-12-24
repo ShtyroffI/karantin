@@ -1,3 +1,5 @@
+mod waves;
+
 use glam::{Vec2, Vec3};
 use sim::defences::Defences;
 
@@ -47,7 +49,7 @@ pub fn report(healthy: usize, zombies: usize, is_over: bool) -> BattleReport {
         troops: vec![],
         barriers: vec![],
         deployed: 0,
-        is_over,
+        aftermath: is_over.then(Default::default),
     }
 }
 

@@ -2,11 +2,14 @@
 //! battle and keeps the picture up to date.
 
 use std::error::Error;
+use std::sync::Arc;
 use std::time::Duration;
 
+use game::WAVES;
 use glam::Vec2;
 use objc2_foundation::NSPoint;
-use render::{BarrierShape, Dot, DotLook, HousePaint, Line, RenderError};
+use render::{BarrierShape, Camera, Dot, DotLook, HousePaint, Line, RenderError};
+use sim::city::CityMap;
 use sim::crowd::{Census, Crowd, STEPS_PER_SECOND};
 use winit::dpi::PhysicalPosition;
 use winit::keyboard::KeyCode;
@@ -41,25 +44,36 @@ pub struct DefencePlay {
     world: Option<World>,
     effects: Effects,
     sent: Sent,
+    /// Kept to make the ground of the other waves.
+    city: Arc<CityMap>,
+    /// The window has still to turn to the arena of a new wave.
+    is_new_arena: bool,
     /// Every start takes a new one, so that the outbreak begins in a new place.
     new_seed: fn() -> u64,
 }
 
 impl DefencePlay {
-    pub fn new(session: Session, new_seed: fn() -> u64) -> Self {
+    pub fn new(session: Session, city: Arc<CityMap>, new_seed: fn() -> u64) -> Self {
         Self {
             session,
             world: None,
             effects: Effects::default(),
             sent: Sent::default(),
+            city,
+            is_new_arena: false,
             new_seed,
         }
     }
 
     /// Starts in the middle of a battle that has been lived through without a window.
-    pub fn in_battle(mut session: Session, crowd: Crowd, new_seed: fn() -> u64) -> Self {
+    pub fn in_battle(
+        mut session: Session,
+        crowd: Crowd,
+        city: Arc<CityMap>,
+        new_seed: fn() -> u64,
+    ) -> Self {
         session.button(HudButton::Ready);
-        let mut play = Self::new(session, new_seed);
+        let mut play = Self::new(session, city, new_seed);
         play.world = Some(World::start(move || crowd));
         play
     }
@@ -73,21 +87,41 @@ impl DefencePlay {
                     world.deploy(kind, house);
                 }
             }
-            Some(Command::Restart) => {
-                self.world = None;
-                self.effects.clear();
-                self.sent.has_residents = false;
+            Some(Command::Restart) => self.leave_battle(),
+            Some(Command::NextWave) => {
+                if let Some(surface) = self.session.next_surface() {
+                    let ground = scenario::ground(self.city.clone(), surface);
+                    self.session.next_wave(ground, (self.new_seed)());
+                    self.enter_new_arena();
+                }
+            }
+            Some(Command::StartOver) => {
+                let ground = scenario::ground(self.city.clone(), WAVES[0].surface);
+                self.session.start_over(ground, (self.new_seed)());
+                self.enter_new_arena();
             }
         }
+    }
+
+    fn leave_battle(&mut self) {
+        self.world = None;
+        self.effects.clear();
+        self.sent.has_residents = false;
+    }
+
+    fn enter_new_arena(&mut self) {
+        self.leave_battle();
+        self.is_new_arena = true;
     }
 
     fn start_battle(&mut self) {
         let ground = self.session.ground().clone();
         let residents = self.session.plan().residents().to_vec();
         let defences = self.session.plan().defences().clone();
+        let outbreaks = self.session.wave().outbreaks;
         let seed = (self.new_seed)();
         self.world = Some(World::start(move || {
-            Crowd::new(ground, &residents, &defences, seed)
+            Crowd::new(ground, &residents, &defences, seed).with_outbreaks(outbreaks)
         }));
     }
 
@@ -190,7 +224,10 @@ impl Play for DefencePlay {
     fn open(&mut self, window: &mut GameWindow) -> Result<(), Box<dyn Error>> {
         let arena = self.session.ground().arena();
         window.renderer_mut().set_arena(arena);
+        // The player may have turned the camera, and the arena is looked over from the south.
         let size: Vec2 = window.size_in_points();
+        window.camera = Camera::new(self.city.size);
+        window.camera.set_aspect(size.x, size.y);
         scenario::look_over_arena(&mut window.camera, arena, size);
         Ok(())
     }
@@ -200,6 +237,9 @@ impl Play for DefencePlay {
         frame: Frame,
         window: &mut GameWindow,
     ) -> Result<Vec<Duration>, Box<dyn Error>> {
+        if std::mem::take(&mut self.is_new_arena) {
+            self.open(window)?;
+        }
         self.effects.advance(frame.elapsed);
         let step_times = self.advance_battle(frame.elapsed, window)?;
         self.show(frame, window)?;

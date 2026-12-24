@@ -8,7 +8,8 @@ use glam::{Mat4, Vec2, Vec3};
 
 const FIELD_OF_VIEW: f32 = FRAC_PI_4;
 const NEAREST: f32 = 60.0;
-const FARTHEST: f32 = 6500.0;
+/// Far enough to see the arena of the last wave in the smallest window.
+const FARTHEST: f32 = 10_000.0;
 /// Radians between a straight look down and the lowest camera position.
 const LARGEST_TILT: f32 = 1.3;
 const START_TILT: f32 = 0.75;

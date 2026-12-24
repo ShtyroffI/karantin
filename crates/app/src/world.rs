@@ -134,7 +134,7 @@ fn make_moment(crowd: &mut Crowd, steps: u32, deployed: usize) -> Moment {
             troops: troops.map(stationed).collect(),
             barriers: crowd.barriers().iter().map(shape).collect(),
             deployed,
-            is_over: crowd.is_over(),
+            aftermath: crowd.aftermath(),
         },
         events: crowd.take_events(),
         step_times,
@@ -159,7 +159,7 @@ fn look(health: Health) -> Option<DotLook> {
     }
 }
 
-fn shape(piece: &Piece) -> BarrierShape {
+pub fn shape(piece: &Piece) -> BarrierShape {
     BarrierShape {
         start: piece.edge.start,
         end: piece.edge.end,

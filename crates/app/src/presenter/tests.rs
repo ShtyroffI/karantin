@@ -1,12 +1,16 @@
-use sim::defences::edges;
+use sim::barriers::Barrier;
+use sim::crowd::Aftermath;
+use sim::defences::{Wear, WornPiece, edges};
 use sim::troops::Supply;
 use winit::keyboard::KeyCode;
+
+use render::BarrierLook;
 
 use super::*;
 use crate::battle::{BattleReport, Stationed};
 use crate::hud::HudButton;
 use crate::session::tests::{at, draw_zone, over, report, session};
-use crate::test_city::{LARGE, SMALL};
+use crate::test_city::{self, LARGE, SMALL};
 
 #[test]
 fn the_tip_of_a_troop_tool_tells_the_price_or_why_not() {
@@ -214,6 +218,7 @@ fn the_panel_of_the_battle_and_of_the_result_count_the_living() {
         panic!("not a battle");
     };
     assert_eq!((battle.remaining, battle.zombies), (75, 1));
+    assert_eq!(battle.wave, "Волна 1 из 3");
     assert!(battle.shop.is_none());
 
     session.take_report(report(0, 4, true));
@@ -221,7 +226,7 @@ fn the_panel_of_the_battle_and_of_the_result_count_the_living() {
         panic!("not a result");
     };
     assert!(!result.is_victory);
-    assert_eq!((result.saved, result.all_people), (0, 4));
+    assert_eq!(result.lines, ["Спасено 0% жителей: 0 из 4"]);
 }
 
 #[test]
@@ -426,4 +431,77 @@ fn before_the_battle_an_occupied_house_shows_the_range_of_the_tool() {
     assert_eq!(tip(&session, &over(LARGE)).as_deref(), Some("Дом занят"));
     // A mortar has two circles, the garrison in the house only one.
     assert_eq!(lines(&session, Some(&over(LARGE))).len(), 2);
+}
+
+/// A second wave with a wall 40% strong and an empty turret.
+fn damaged() -> Session {
+    let mut session = session();
+    session.key(KeyCode::KeyZ);
+    session.click(&at(-10.0, -100.0));
+    session.click(&at(-4.0, -100.0));
+    session.key(KeyCode::Digit4);
+    session.click(&over(LARGE));
+    session.key(KeyCode::Space);
+    let aftermath = Aftermath {
+        troops: vec![(TroopKind::Turret, LARGE)],
+        wear: Wear {
+            walls: vec![WornPiece {
+                edge: session.plan().defences().walls[0],
+                kind: Barrier::Wall,
+                strength: 0.4,
+            }],
+            troops: vec![(LARGE, 0)],
+        },
+        survivors: vec![],
+    };
+    session.take_report(BattleReport {
+        aftermath: Some(aftermath),
+        ..report(1000, 0, false)
+    });
+    let HudState::Result(result) = hud_state(&session) else {
+        panic!("not a result");
+    };
+    assert_eq!(
+        result.lines,
+        [
+            "Спасено 100% жителей: 1000 из 1000",
+            "За волну $2000",
+            "За выживших $1000"
+        ]
+    );
+    session.next_wave(test_city::ground(), 1);
+    session
+}
+
+#[test]
+fn worn_things_tell_their_price_and_look_worn() {
+    let mut session = damaged();
+
+    assert_eq!(
+        tip(&session, &at(-7.0, -99.0)).as_deref(),
+        Some("Стена, прочность 40%, починить $4")
+    );
+    assert_eq!(
+        tip(&session, &over(LARGE)).as_deref(),
+        Some("Турель, без патронов, бьёт на 68 м, пополнить $75")
+    );
+    let [wall] = barriers(&session, None)[..] else {
+        panic!("expected one piece");
+    };
+    assert_eq!(wall.strength, 0.4);
+
+    let HudState::Preparation(state) = hud_state(&session) else {
+        panic!("not a preparation");
+    };
+    assert_eq!(state.wave, "Волна 2 из 3");
+    assert_eq!(state.repair.unwrap().text, "$4");
+    assert_eq!(state.refill.unwrap().text, "$75");
+
+    session.button(HudButton::RepairAll);
+    session.button(HudButton::RefillAll);
+    let HudState::Preparation(state) = hud_state(&session) else {
+        panic!("not a preparation");
+    };
+    assert_eq!((state.repair, state.refill), (None, None));
+    assert_eq!(tip(&session, &at(-7.0, -99.0)), None);
 }

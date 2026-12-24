@@ -27,7 +27,7 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ::game::Plan;
+use ::game::{Plan, WAVES};
 use defence::DefencePlay;
 use free::FreePlay;
 use game::Game;
@@ -65,16 +65,21 @@ fn prepare(options: &Options, city: &Arc<CityMap>) -> Box<dyn Play> {
     let speed = options.speed;
     match options.mode {
         Mode::Defence => {
-            let ground = scenario::ground(city.clone());
+            let ground = scenario::ground(city.clone(), WAVES[0].surface);
             let plan = scenario::new_plan(&ground, new_seed());
             let session = Session::new(ground, plan, speed);
-            Box::new(DefencePlay::new(session, new_seed))
+            Box::new(DefencePlay::new(session, city.clone(), new_seed))
         }
         Mode::MeasureDefence => {
-            let ground = scenario::ground(city.clone());
+            let ground = scenario::ground(city.clone(), WAVES[0].surface);
             let (plan, crowd) = measured_battle(&ground);
             let session = Session::new(ground, plan, speed);
-            Box::new(DefencePlay::in_battle(session, crowd, new_seed))
+            Box::new(DefencePlay::in_battle(
+                session,
+                crowd,
+                city.clone(),
+                new_seed,
+            ))
         }
         Mode::Free => Box::new(FreePlay::new(
             free_crowd(city, options.people, new_seed()),
@@ -147,7 +152,7 @@ mod tests {
     #[test]
     fn the_measured_battle_has_a_zone_with_four_gates_and_troops() {
         let city = Arc::new(ron::from_str(NIZHNY_CENTER).unwrap());
-        let ground = scenario::ground(city);
+        let ground = scenario::ground(city, WAVES[0].surface);
 
         let plan = scenario::measured_plan(&ground, MEASURED_BATTLE_SEED);
 
@@ -166,7 +171,8 @@ mod tests {
         const HUNDREDS: usize = 300;
         const LAST_SECONDS: u32 = 5;
         let city = Arc::new(ron::from_str(NIZHNY_CENTER).unwrap());
-        let (_, mut crowd) = measured_battle(&scenario::ground(city));
+        let ground = scenario::ground(city, WAVES[0].surface);
+        let (_, mut crowd) = measured_battle(&ground);
         assert!(crowd.census().zombies >= HUNDREDS, "{:?}", crowd.census());
 
         let fastest = Speed::Quadruple.factor() * STEPS_PER_SECOND;

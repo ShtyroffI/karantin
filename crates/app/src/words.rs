@@ -1,6 +1,6 @@
 //! Russian words for what the game tells the player.
 
-use game::Refusal;
+use game::{Refusal, WAVES, WornWall};
 use sim::troops::{Supply, TroopKind};
 
 pub fn troop_name(kind: TroopKind) -> &'static str {
@@ -76,6 +76,17 @@ fn plural(count: u32, [one, few, many]: [&str; 3]) -> &str {
         2..=4 if !is_teen => few,
         _ => many,
     }
+}
+
+/// «Волна 2 из 3».
+pub fn wave(number: usize) -> String {
+    format!("Волна {number} из {}", WAVES.len())
+}
+
+/// Never 100%, because the wall is worn.
+pub fn worn_wall(wall: WornWall) -> String {
+    let percent = (wall.strength * 100.0).round().min(99.0);
+    format!("Стена, прочность {percent}%, починить ${}", wall.price)
 }
 
 pub fn refusal(refusal: Refusal) -> &'static str {

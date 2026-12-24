@@ -25,7 +25,7 @@ const RESTART_GAP: f64 = 7.0;
 const RESULT_SMALLEST_WIDTH: f64 = 300.0;
 const RESULT_PADDING: f64 = 22.0;
 const RESULT_GAP: f64 = 12.0;
-const RESULT_BUTTON: NSSize = NSSize::new(160.0, 40.0);
+const RESULT_BUTTON: NSSize = NSSize::new(200.0, 40.0);
 
 /// The tip stays this far from the cursor.
 const TIP_OFFSET: f64 = 16.0;
@@ -78,10 +78,14 @@ fn show_preparation(
         "ЖИТЕЛИ В БЕЗОПАСНОСТИ: {}% - НАЖМИТЕ Пробел, ЧТОБЫ НАЧАТЬ",
         state.safe
     );
-    let mut lines = vec![(coverage, TextStyle::Body), (safe, TextStyle::Green)];
+    let mut lines = vec![
+        (state.wave.clone(), TextStyle::Body),
+        (coverage, TextStyle::Body),
+        (safe, TextStyle::Green),
+    ];
     lines.extend(warning(&state.message));
     top_plate(screen, &lines, window, measure);
-    strip::preparation(screen, &state.shop, state.are_ranges_shown, window, measure);
+    strip::preparation(screen, state, window, measure);
 }
 
 fn warning(message: &Option<String>) -> Option<(String, TextStyle)> {
@@ -93,7 +97,10 @@ fn show_battle(screen: &mut Screen, state: &BattleState, window: NSSize, measure
         .speed
         .is_none()
         .then(|| ("Пауза".to_string(), TextStyle::Body));
-    let lines: Vec<_> = pause.into_iter().chain(warning(&state.message)).collect();
+    let lines: Vec<_> = std::iter::once((state.wave.clone(), TextStyle::Body))
+        .chain(pause)
+        .chain(warning(&state.message))
+        .collect();
     top_plate(screen, &lines, window, measure);
     census_plate(screen, state, window, measure);
     if let Some(shop) = &state.shop {
@@ -102,16 +109,13 @@ fn show_battle(screen: &mut Screen, state: &BattleState, window: NSSize, measure
     battle_controls(screen, state, window, measure);
 }
 
-/// Lines in the middle of the top edge. No lines, no plate.
+/// Lines in the middle of the top edge.
 fn top_plate(
     screen: &mut Screen,
     lines: &[(String, TextStyle)],
     window: NSSize,
     measure: &Measure,
 ) {
-    if lines.is_empty() {
-        return;
-    }
     let size = plate_size(lines, measure);
     let left = ((window.width - size.width) / 2.0).round();
     screen.add_box(
@@ -245,15 +249,16 @@ fn show_result(screen: &mut Screen, state: &ResultState, window: NSSize, measure
     } else {
         ("ПОРАЖЕНИЕ", TextStyle::Defeat)
     };
-    let saved = format!(
-        "Спасено {}% жителей: {} из {}",
-        state.saved, state.saved_people, state.all_people
-    );
-    let widest = measure(title, title_style).max(measure(&saved, TextStyle::Body));
+    let lines = state.lines.iter();
+    let widest = lines
+        .map(|line| measure(line, TextStyle::Body))
+        .fold(measure(title, title_style), f64::max);
     let width = (widest + 2.0 * RESULT_PADDING).max(RESULT_SMALLEST_WIDTH);
-    let saved_down = RESULT_PADDING + title_style.line_height() + RESULT_GAP;
-    let button_down = saved_down + TextStyle::Body.line_height() + RESULT_GAP * 1.5;
-    let height = button_down + RESULT_BUTTON.height + RESULT_PADDING;
+    let lines_down = RESULT_PADDING + title_style.line_height() + RESULT_GAP;
+    let buttons_down = lines_down + state.lines.len() as f64 * LINE_STEP + RESULT_GAP;
+    let button_step = RESULT_BUTTON.height + RESULT_GAP;
+    let buttons_height = state.buttons.len() as f64 * button_step - RESULT_GAP;
+    let height = buttons_down + buttons_height + RESULT_PADDING;
     let top = ((window.height - height) / 2.0).round();
     let centred = |width: f64| ((window.width - width) / 2.0).round();
 
@@ -261,23 +266,26 @@ fn show_result(screen: &mut Screen, state: &ResultState, window: NSSize, measure
     screen.add_text(title, title_style, measure, |size| {
         NSPoint::new(centred(size.width), top + RESULT_PADDING)
     });
-    screen.add_text(saved, TextStyle::Body, measure, |size| {
-        NSPoint::new(centred(size.width), top + saved_down)
-    });
-    let restart = rect(
-        centred(RESULT_BUTTON.width),
-        top + button_down,
-        RESULT_BUTTON.width,
-        RESULT_BUTTON.height,
-    );
-    centred_button(
-        screen,
-        restart,
-        BoxStyle::Blue,
-        HudButton::Restart,
-        "Заново",
-        measure,
-    );
+    for (index, line) in state.lines.iter().enumerate() {
+        let line_top = top + lines_down + index as f64 * LINE_STEP;
+        screen.add_text(line.as_str(), TextStyle::Body, measure, |size| {
+            NSPoint::new(centred(size.width), line_top)
+        });
+    }
+    for (index, &(button, text)) in state.buttons.iter().enumerate() {
+        let frame = rect(
+            centred(RESULT_BUTTON.width),
+            top + buttons_down + index as f64 * button_step,
+            RESULT_BUTTON.width,
+            RESULT_BUTTON.height,
+        );
+        let style = match button {
+            HudButton::Next => BoxStyle::Green,
+            HudButton::NewGame => BoxStyle::Button,
+            _ => BoxStyle::Blue,
+        };
+        centred_button(screen, frame, style, button, text, measure);
+    }
 }
 
 #[cfg(test)]

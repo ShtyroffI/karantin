@@ -1,22 +1,27 @@
 //! Turns the state of the game into what is shown: the panel, the tip, lines, painted houses,
 //! walls and marks on the ground.
 
+mod mend;
+mod result;
+
 use std::f32::consts::TAU;
 
 use game::{LARGEST_COVERAGE, Prices, Refusal, Tool, walls_with_corner};
 use glam::Vec2;
-use render::{BarrierLook, BarrierShape, GroundMark, GroundMarks, HousePaint, Line, LineColor};
+use render::{BarrierShape, GroundMark, GroundMarks, HousePaint, Line, LineColor};
+use sim::barriers;
 use sim::crowd::Census;
-use sim::defences::{Defences, Edge, GATE_LENGTH, ON_WALL};
+use sim::defences::{Defences, Edge};
 use sim::survey::{Prospect, Survey};
 use sim::troops::TroopKind;
 
 use crate::battle::{Battle, Stationed};
 use crate::builder::WALL_REACH_POINTS;
-use crate::hud::{self, BattleState, HudState, PreparationState, ResultState, ShopState};
+use crate::hud::{self, BattleState, HudState, PreparationState, ShopState};
 use crate::pointer::Pointer;
 use crate::session::{Notice, Session, Stage};
 use crate::words;
+use crate::world;
 
 /// Directions in which the outline of a range is drawn.
 const RANGE_POINTS: usize = 64;
@@ -25,6 +30,9 @@ pub fn hud_state(session: &Session) -> HudState {
     match session.stage() {
         Stage::Preparation => HudState::Preparation(PreparationState {
             shop: shop(session),
+            wave: words::wave(session.wave_number()),
+            repair: mend::offer(session, session.plan().repair_price()),
+            refill: mend::offer(session, session.plan().refill_price()),
             coverage: percent(session.coverage()),
             largest_coverage: percent(LARGEST_COVERAGE),
             safe: part(
@@ -35,12 +43,7 @@ pub fn hud_state(session: &Session) -> HudState {
             message: message(session),
         }),
         Stage::Battle(battle) => HudState::Battle(battle_state(session, battle)),
-        Stage::Result(_, outcome) => HudState::Result(ResultState {
-            is_victory: outcome.is_victory,
-            saved: part(outcome.saved, outcome.residents),
-            saved_people: outcome.saved,
-            all_people: outcome.residents,
-        }),
+        Stage::Result(_, outcome) => HudState::Result(result::state(session, *outcome)),
     }
 }
 
@@ -48,10 +51,7 @@ pub fn hud_state(session: &Session) -> HudState {
 pub fn tip(session: &Session, pointer: &Pointer) -> Option<String> {
     let builder = session.builder();
     match builder.tool() {
-        None => {
-            let troop = told_troop(session, pointer.house?)?;
-            Some(state_tip(session, troop))
-        }
+        None => mend::tip(session, pointer),
         Some(Tool::Troop(kind)) => {
             let house = pointer.house?;
             if let Some(troop) = told_troop(session, house) {
@@ -163,14 +163,16 @@ pub fn barriers(session: &Session, pointer: Option<&Pointer>) -> Vec<BarrierShap
     match session.stage() {
         Stage::Preparation => {
             let defences = session.plan().defences();
-            let mut shapes = planned_barriers(defences);
             let is_placing = session.builder().tool() == Some(Tool::Gate);
-            if let Some(pointer) = pointer.filter(|_| is_placing)
-                && let Ok(place) = gate_under(session, pointer)
-            {
-                shapes.extend(gate_shapes(defences, place));
-            }
-            shapes
+            let place = pointer
+                .filter(|_| is_placing)
+                .and_then(|pointer| gate_under(session, pointer).ok());
+            let Some(place) = place else {
+                return planned_barriers(defences);
+            };
+            let mut with_gate = defences.clone();
+            with_gate.gates.push(place);
+            planned_barriers(&with_gate)
         }
         Stage::Battle(battle) | Stage::Result(battle, _) => {
             let heard = &battle.report.barriers;
@@ -184,17 +186,11 @@ pub fn barriers(session: &Session, pointer: Option<&Pointer>) -> Vec<BarrierShap
     }
 }
 
-/// Whole walls and the gates over them, as they are before the battle.
+/// Walls and gates cut and worn as the battle will find them.
 fn planned_barriers(defences: &Defences) -> Vec<BarrierShape> {
-    let walls = defences.edges().map(|edge| BarrierShape {
-        start: edge.start,
-        end: edge.end,
-        kind: BarrierLook::Wall,
-        strength: 1.0,
-    });
-    let gates = defences.gates.iter();
-    walls
-        .chain(gates.flat_map(|&gate| gate_shapes(defences, gate)))
+    barriers::planned(defences)
+        .iter()
+        .map(world::shape)
         .collect()
 }
 
@@ -222,6 +218,7 @@ fn battle_state(session: &Session, battle: &Battle) -> BattleState {
         dead,
     } = battle.report.census;
     BattleState {
+        wave: words::wave(session.wave_number()),
         remaining: part(healthy, healthy + bitten + zombies + dead),
         zombies,
         speed: session.clock.speed(),
@@ -400,22 +397,6 @@ fn gate_under(session: &Session, pointer: &Pointer) -> Result<Vec2, Refusal> {
     session
         .plan()
         .gate_place(pointer.ground, pointer.reach(WALL_REACH_POINTS))
-}
-
-/// A gate covers a piece of every wall it stands on.
-fn gate_shapes(defences: &Defences, gate: Vec2) -> impl Iterator<Item = BarrierShape> {
-    let walls = defences
-        .edges()
-        .filter(move |edge| edge.distance(gate) < ON_WALL);
-    walls.map(move |edge| {
-        let middle = edge.nearest(gate);
-        BarrierShape {
-            start: edge.at((middle - GATE_LENGTH / 2.0).max(0.0)),
-            end: edge.at((middle + GATE_LENGTH / 2.0).min(edge.length())),
-            kind: BarrierLook::Gate,
-            strength: 1.0,
-        }
-    })
 }
 
 #[cfg(test)]

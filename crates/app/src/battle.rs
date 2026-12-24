@@ -1,7 +1,7 @@
 //! The battle as the player sees and changes it: what the city tells and what was bought since.
 
 use render::BarrierShape;
-use sim::crowd::Census;
+use sim::crowd::{Aftermath, Census};
 use sim::troops::{Supply, TroopKind};
 
 /// A troop in a house and what it has left.
@@ -38,7 +38,8 @@ pub struct BattleReport {
     pub barriers: Vec<BarrierShape>,
     /// How many of the bought troops the city has put into houses.
     pub deployed: usize,
-    pub is_over: bool,
+    /// Told once the battle is over.
+    pub aftermath: Option<Aftermath>,
 }
 
 pub struct Battle {
@@ -63,9 +64,15 @@ impl Battle {
 
     /// Living troops and those the city has not heard about yet.
     pub fn troops(&self) -> impl Iterator<Item = Stationed> {
-        let on_the_way = self.bought.iter().skip(self.report.deployed);
-        let full = on_the_way.map(|&(kind, house)| Stationed::full(kind, house));
+        let full = self
+            .on_the_way()
+            .map(|(kind, house)| Stationed::full(kind, house));
         self.report.troops.iter().copied().chain(full)
+    }
+
+    /// Bought, but the city has not heard about them yet.
+    pub fn on_the_way(&self) -> impl Iterator<Item = (TroopKind, usize)> {
+        self.bought.iter().skip(self.report.deployed).copied()
     }
 
     pub fn buy(&mut self, kind: TroopKind, house: usize, price: u32) {

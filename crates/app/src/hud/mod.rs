@@ -26,6 +26,12 @@ pub enum HudButton {
     Restart,
     Speed(Speed),
     OpenTroops,
+    RepairAll,
+    RefillAll,
+    /// Go on to the next wave.
+    Next,
+    /// Back to the first wave with nothing built.
+    NewGame,
 }
 
 /// What to show now.
@@ -39,6 +45,12 @@ pub enum HudState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreparationState {
     pub shop: ShopState,
+    /// Which wave this is of how many.
+    pub wave: String,
+    /// The price of repairing all walls. `None` when nothing is worn.
+    pub repair: Option<Price>,
+    /// The price of refilling all troops. `None` when they lack nothing.
+    pub refill: Option<Price>,
     /// Percent of the area covered by zones.
     pub coverage: u32,
     pub largest_coverage: u32,
@@ -70,6 +82,8 @@ pub struct Price {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BattleState {
+    /// Which wave this is of how many.
+    pub wave: String,
     /// Percent of residents still healthy.
     pub remaining: u32,
     pub zombies: usize,
@@ -85,10 +99,10 @@ pub struct BattleState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResultState {
     pub is_victory: bool,
-    /// Percent of residents saved.
-    pub saved: u32,
-    pub saved_people: usize,
-    pub all_people: usize,
+    /// Under the title.
+    pub lines: Vec<String>,
+    /// From the top.
+    pub buttons: Vec<(HudButton, &'static str)>,
 }
 
 /// Points are in macOS units from the top left of the window.

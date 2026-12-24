@@ -3,7 +3,13 @@
 //! It knows nothing about the window and the picture. What the city thread has to do is returned
 //! as a [`Command`].
 
+mod campaign;
+mod mend;
+
 use std::sync::Arc;
+
+pub use mend::Mend;
+use mend::planned_troops;
 
 use game::{Outcome, Plan, Refusal, Tool, troop_price};
 use sim::crowd::Census;
@@ -26,6 +32,10 @@ pub enum Command {
     Deploy(TroopKind, usize),
     /// Forget the battle: the city stands still again.
     Restart,
+    /// Open the next wave, which needs a larger ground.
+    NextWave,
+    /// Back to the first wave with nothing built.
+    StartOver,
 }
 
 pub enum Stage {
@@ -55,6 +65,10 @@ pub struct Session {
     pub clock: WorldClock,
     are_ranges_shown: bool,
     notice: Option<Notice>,
+    /// Counted from 0.
+    wave: usize,
+    /// People saved in the waves before this one.
+    saved_before: usize,
 }
 
 impl Session {
@@ -72,6 +86,8 @@ impl Session {
             clock,
             are_ranges_shown: false,
             notice: None,
+            wave: 0,
+            saved_before: 0,
         }
     }
 
@@ -123,7 +139,7 @@ impl Session {
     /// The troops that stand in houses now.
     pub fn troops(&self) -> Vec<Stationed> {
         match &self.stage {
-            Stage::Preparation => planned_troops(&self.plan),
+            Stage::Preparation => planned_troops(&self.ground, &self.plan),
             Stage::Battle(battle) | Stage::Result(battle, _) => battle.troops().collect(),
         }
     }
@@ -170,6 +186,8 @@ impl Session {
             HudButton::Restart => return self.restart(),
             HudButton::Speed(speed) => self.clock.set_speed(speed),
             HudButton::OpenTroops => self.toggle_shop(),
+            HudButton::RepairAll | HudButton::RefillAll => self.mend_all(button),
+            HudButton::Next | HudButton::NewGame => return self.leave_result(button),
         }
         None
     }
@@ -177,6 +195,10 @@ impl Session {
     /// A left click on the city.
     pub fn click(&mut self, pointer: &Pointer) -> Option<Command> {
         match self.stage {
+            Stage::Preparation if self.builder.tool().is_none() => {
+                self.mend(pointer);
+                None
+            }
             Stage::Preparation => {
                 let built = self.builder.build(&mut self.plan, pointer);
                 self.take_change(built);
@@ -209,7 +231,7 @@ impl Session {
             return;
         };
         battle.report = report;
-        if !battle.report.is_over {
+        if battle.report.aftermath.is_none() {
             return;
         }
         if let Stage::Battle(mut battle) = std::mem::replace(&mut self.stage, Stage::Preparation) {
@@ -301,10 +323,10 @@ impl Session {
                 healthy: self.plan.residents().len(),
                 ..Census::default()
             },
-            troops: planned_troops(&self.plan),
+            troops: planned_troops(&self.ground, &self.plan),
             barriers: Vec::new(),
             deployed: 0,
-            is_over: false,
+            aftermath: None,
         };
         self.stage = Stage::Battle(Battle::new(start));
         self.builder.put_away();
@@ -344,14 +366,6 @@ impl Session {
         battle.buy(kind, house, price);
         Some(Command::Deploy(kind, house))
     }
-}
-
-/// The troops as they are before the battle, with all their supply.
-fn planned_troops(plan: &Plan) -> Vec<Stationed> {
-    let troops = plan.defences().troops.iter();
-    troops
-        .map(|&(kind, house)| Stationed::full(kind, house))
-        .collect()
 }
 
 #[cfg(test)]

@@ -38,8 +38,17 @@ fn shop() -> ShopState {
 }
 
 fn preparation() -> HudState {
+    let price = |text: &str| {
+        Some(Price {
+            text: text.to_string(),
+            is_affordable: true,
+        })
+    };
     HudState::Preparation(PreparationState {
         shop: shop(),
+        wave: "Волна 2 из 3".to_string(),
+        repair: price("$1234"),
+        refill: price("$4321"),
         coverage: 17,
         largest_coverage: 30,
         safe: 22,
@@ -50,6 +59,7 @@ fn preparation() -> HudState {
 
 fn battle(speed: Option<Speed>, shop: Option<ShopState>) -> HudState {
     HudState::Battle(BattleState {
+        wave: "Волна 2 из 3".to_string(),
         remaining: 81,
         zombies: 570,
         out_of_ammunition: 2,
@@ -60,11 +70,22 @@ fn battle(speed: Option<Speed>, shop: Option<ShopState>) -> HudState {
 }
 
 fn result(is_victory: bool) -> HudState {
+    let buttons = if is_victory {
+        vec![(HudButton::Next, "Дальше")]
+    } else {
+        vec![
+            (HudButton::Restart, "Переиграть волну"),
+            (HudButton::NewGame, "Начать сначала"),
+        ]
+    };
     HudState::Result(ResultState {
         is_victory,
-        saved: 34,
-        saved_people: 1020,
-        all_people: 3000,
+        lines: vec![
+            "Спасено 34% жителей: 1020 из 3000".to_string(),
+            "За волну $2000".to_string(),
+            "За выживших $1020".to_string(),
+        ],
+        buttons,
     })
 }
 
@@ -140,21 +161,65 @@ fn assert_nothing_overlaps(state: &HudState, window: NSSize) {
             "{text}"
         );
         for (other, other_text) in &texts[index + 1..] {
-            assert!(!overlap(*frame, *other), "{text} and {other_text}");
+            assert!(
+                !overlap(*frame, *other),
+                "{text} and {other_text} {window:?}"
+            );
         }
     }
 }
 
 #[test]
 fn nothing_overlaps_in_the_smallest_and_in_a_wide_window() {
-    for window in [SMALLEST, WIDE] {
+    // The sizes between are those where the repairs move to a column of their own.
+    let widths = (0..=16).map(|step| 640.0 + 50.0 * f64::from(step));
+    let between = widths.map(|width| NSSize::new(width, (width * 0.625).floor()));
+    for window in between.chain([SMALLEST, WIDE]) {
         for state in [
             preparation(),
             battle(None, Some(shop())),
             battle(Some(Speed::Normal), None),
+            result(true),
             result(false),
         ] {
             assert_nothing_overlaps(&state, window);
+        }
+    }
+}
+
+#[test]
+fn the_column_of_repairs_lists_only_what_there_is_to_do() {
+    let HudState::Preparation(mut state) = preparation() else {
+        unreachable!()
+    };
+    state.refill = None;
+    let screen_of = |state: &PreparationState| {
+        screen(&HudState::Preparation(state.clone()), SMALLEST, &measure)
+    };
+
+    let one = screen_of(&state);
+    assert!(texts(&one).contains(&("РЕМОНТ", TextStyle::Header)));
+    assert!(style_of(&one, HudButton::RepairAll).is_some());
+    assert_eq!(style_of(&one, HudButton::RefillAll), None);
+
+    state.repair = None;
+    let none = screen_of(&state);
+    assert!(!texts(&none).contains(&("РЕМОНТ", TextStyle::Header)));
+    assert_eq!(style_of(&none, HudButton::RepairAll), None);
+}
+
+#[test]
+fn each_button_of_a_result_is_found_under_its_middle() {
+    for is_victory in [true, false] {
+        for window in [SMALLEST, WIDE] {
+            let screen = screen(&result(is_victory), window, &measure);
+            let buttons = buttons(&screen);
+
+            assert_eq!(buttons.len(), if is_victory { 1 } else { 2 });
+            for (button, _, frame) in buttons {
+                assert_eq!(screen.button_at(centre(frame)), Some(button));
+                assert_is_inside(frame, window);
+            }
         }
     }
 }
@@ -183,12 +248,12 @@ fn preparation_tells_the_coverage_the_prices_and_the_money() {
 
 #[test]
 fn each_button_of_the_preparation_is_found_under_its_middle() {
-    // Five troops, three buildings, the ranges, the start and the sale.
+    // Five troops, three buildings, the ranges, the two repairs, the start and the sale.
     for window in [SMALLEST, WIDE] {
         let screen = screen(&preparation(), window, &measure);
         let buttons = buttons(&screen);
 
-        assert_eq!(buttons.len(), 11);
+        assert_eq!(buttons.len(), 13);
         for (button, _, frame) in buttons {
             assert_eq!(screen.button_at(centre(frame)), Some(button));
             assert_is_inside(frame, window);
@@ -324,7 +389,12 @@ fn result_tells_who_won_and_offers_to_start_again() {
 
         assert!(texts.contains(&title));
         assert!(texts.contains(&("Спасено 34% жителей: 1020 из 3000", TextStyle::Body)));
-        assert!(style_of(&screen, HudButton::Restart).is_some());
+        let again = if is_victory {
+            HudButton::Next
+        } else {
+            HudButton::Restart
+        };
+        assert!(style_of(&screen, again).is_some());
     }
 }
 

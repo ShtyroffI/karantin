@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use game::Plan;
+use game::{Plan, WAVES};
 use glam::{Vec2, Vec3};
 use render::Camera;
 use sim::arena::Arena;
@@ -11,11 +11,8 @@ use sim::defences::GATE_LENGTH;
 use sim::ground::Ground;
 use sim::troops::TroopKind;
 
-const RESIDENTS: usize = 3000;
 /// Beside the Rozhdestvenskaya and Pokrovskaya streets. The map is centred here.
 const ARENA_CENTER: Vec2 = Vec2::ZERO;
-/// Square metres.
-const ARENA_SURFACE: f32 = 1_000_000.0;
 /// Of the city without a defence. Larger circles make every step much slower.
 const FREE_SURFACE: f32 = 16_000_000.0;
 
@@ -34,8 +31,9 @@ const MEASURED_SHIFT: Vec2 = Vec2::new(100.0, -50.0);
 /// Troops beside the gates of the measured battle.
 const MEASURED_GUARD: [TroopKind; 3] = [TroopKind::Garrison, TroopKind::Turret, TroopKind::Sniper];
 
-pub fn ground(city: Arc<CityMap>) -> Arc<Ground> {
-    let arena = Arena::with_surface(ARENA_CENTER, ARENA_SURFACE);
+/// The ground of a wave with an arena of this many square metres.
+pub fn ground(city: Arc<CityMap>, surface: f32) -> Arc<Ground> {
+    let arena = Arena::with_surface(ARENA_CENTER, surface);
     Arc::new(Ground::new(city, arena))
 }
 
@@ -47,7 +45,7 @@ pub fn free_ground(city: Arc<CityMap>) -> Arc<Ground> {
 
 /// Nothing is built yet, and the residents stand beside their houses.
 pub fn new_plan(ground: &Arc<Ground>, seed: u64) -> Plan {
-    Plan::new(ground.clone(), ground.settle(RESIDENTS, seed))
+    Plan::new(ground.clone(), ground.settle(WAVES[0].residents, seed))
 }
 
 /// A fixed defence for measurements: a square zone with a gate in each side and troops beside
@@ -146,20 +144,45 @@ mod tests {
     const WINDOW: Vec2 = Vec2::new(1440.0, 900.0);
 
     #[test]
-    fn the_whole_arena_is_seen_above_the_panel() {
-        let mut camera = Camera::new(Vec2::splat(4000.0));
-        camera.set_aspect(WINDOW.x, WINDOW.y);
-        let arena = Arena::with_surface(ARENA_CENTER, ARENA_SURFACE);
+    fn the_arena_of_every_wave_fits_the_city_and_houses_all_its_residents() {
+        let city: Arc<CityMap> = Arc::new(ron::from_str(crate::NIZHNY_CENTER).unwrap());
 
-        look_over_arena(&mut camera, arena, WINDOW);
+        for wave in &WAVES {
+            let ground = ground(city.clone(), wave.surface);
+            let arena = ground.arena();
+            let room = city.size / 2.0 - arena.center.abs();
 
-        let height_of = |side: Vec2| {
-            let place = (arena.center + side * arena.radius).extend(0.0);
-            let y = camera.view_projection().project_point3(place).y;
-            (1.0 - y) / 2.0 * WINDOW.y
-        };
-        assert!(height_of(Vec2::Y) > 40.0);
-        assert!(height_of(Vec2::NEG_Y) < WINDOW.y * (1.0 - PANEL_PART));
-        assert!(height_of(Vec2::NEG_Y) - height_of(Vec2::Y) > WINDOW.y / 2.0);
+            assert!(room.min_element() >= arena.radius, "{}", wave.surface);
+            assert_eq!(ground.settle(wave.residents, 1).len(), wave.residents);
+        }
+    }
+
+    #[test]
+    fn the_arena_of_every_wave_is_seen_above_the_panel() {
+        let windows = [WINDOW, Vec2::new(640.0, 400.0)];
+        for (window, wave) in windows
+            .iter()
+            .flat_map(|&w| WAVES.iter().map(move |v| (w, v)))
+        {
+            let mut camera = Camera::new(Vec2::splat(7700.0));
+            camera.set_aspect(window.x, window.y);
+            let arena = Arena::with_surface(ARENA_CENTER, wave.surface);
+
+            look_over_arena(&mut camera, arena, window);
+
+            let height_of = |side: Vec2| {
+                let place = (arena.center + side * arena.radius).extend(0.0);
+                let y = camera.view_projection().project_point3(place).y;
+                (1.0 - y) / 2.0 * window.y
+            };
+            let panel = (window.y * PANEL_PART).max(SMALLEST_PANEL);
+            assert!(height_of(Vec2::Y) > 40.0, "{window} {}", wave.surface);
+            assert!(
+                height_of(Vec2::NEG_Y) < window.y - panel + 1.0,
+                "{window} {}",
+                wave.surface
+            );
+            assert!(height_of(Vec2::NEG_Y) - height_of(Vec2::Y) > (window.y - panel) / 2.0);
+        }
     }
 }
