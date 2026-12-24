@@ -1,4 +1,4 @@
-//! The whole city with nothing to build, for watching and for measurements.
+//! The city around its centre with nothing to build, for watching and for measurements.
 
 use std::error::Error;
 use std::time::Duration;

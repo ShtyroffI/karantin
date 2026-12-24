@@ -13,7 +13,7 @@ const MOST_PEOPLE: usize = 100_000;
 pub enum Mode {
     /// The game.
     Defence,
-    /// The whole city with nothing to build.
+    /// The city around its centre with nothing to build.
     Free,
     /// The free city in the middle of an outbreak with a turning camera: prints the speed and
     /// quits.
