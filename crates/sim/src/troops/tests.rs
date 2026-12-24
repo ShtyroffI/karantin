@@ -47,7 +47,11 @@ struct Battle {
 
 impl Battle {
     fn new(troops: &[(TroopKind, usize)]) -> Self {
-        let ground = Ground::new(Arc::new(city()), Arena::everywhere());
+        Self::in_city(city(), troops)
+    }
+
+    fn in_city(city: CityMap, troops: &[(TroopKind, usize)]) -> Self {
+        let ground = Ground::new(Arc::new(city), Arena::everywhere());
         let mut battle = Self {
             ground,
             army: Army::default(),
@@ -383,4 +387,58 @@ fn a_depot_bought_in_battle_revives_an_empty_troop() {
     assert_eq!(battle.left(HOME), 100);
     assert!(battle.supply(HOME).is_reloading, "the belt is put in first");
     assert!(battle.shots(6.0) > 0);
+}
+
+#[test]
+fn a_higher_house_lets_soldiers_shoot_farther_up_to_a_limit() {
+    let farthest = |kind: TroopKind| [6.0, 10.0, 29.0, 100.0].map(|high| *kind.range(high).end());
+
+    assert_eq!(farthest(TroopKind::Garrison), [80.0, 88.0, 126.0, 140.0]);
+    assert_eq!(farthest(TroopKind::Turret), [60.0, 68.0, 106.0, 120.0]);
+    assert_eq!(farthest(TroopKind::Sniper), [250.0, 258.0, 296.0, 310.0]);
+    assert_eq!(TroopKind::Garrison.range(3.0), 0.0..=80.0);
+}
+
+#[test]
+fn a_mortar_and_a_depot_do_not_depend_on_the_height() {
+    for height in [6.0, 10.0, 29.0, 100.0] {
+        assert_eq!(TroopKind::Mortar.range(height), 100.0..=500.0);
+        assert_eq!(TroopKind::Depot.range(height), 0.0..=150.0);
+    }
+}
+
+/// Shots at zombies of a garrison in a house of this height, with a low house east of it.
+fn shots_of_a_garrison(height: f32, zombies_at: Vec2) -> usize {
+    let house = |west: f32, height| Building {
+        footprint: block(west, 0.0, west + 20.0, 20.0),
+        height,
+    };
+    let city = CityMap {
+        buildings: vec![house(0.0, height), house(30.0, 5.0)],
+        ..empty_city(1000.0)
+    };
+    Battle::in_city(city, &[(TroopKind::Garrison, HOME)])
+        .attacked_by(10, zombies_at)
+        .shots(5.0)
+}
+
+#[test]
+fn a_high_garrison_shoots_over_a_low_house_and_a_low_one_cannot() {
+    let behind_the_low_house = Vec2::new(60.0, 10.0);
+
+    assert!(shots_of_a_garrison(29.0, behind_the_low_house) > 0);
+    assert_eq!(shots_of_a_garrison(5.0, behind_the_low_house), 0);
+}
+
+#[test]
+fn only_a_high_garrison_reaches_beyond_eighty_metres() {
+    let far_to_the_west = Vec2::new(-120.0, 10.0);
+
+    assert!(shots_of_a_garrison(29.0, far_to_the_west) > 0);
+    assert_eq!(shots_of_a_garrison(6.0, far_to_the_west), 0);
+}
+
+#[test]
+fn a_zombie_at_the_foot_of_a_high_house_is_hit() {
+    assert!(shots_of_a_garrison(100.0, Vec2::new(-1.0, 10.0)) > 0);
 }

@@ -49,26 +49,40 @@ impl Army {
         let mut events = shooting::land_shells(&mut self.shells, people);
         supply::deliver(&mut self.troops, seconds);
         for troop in &mut self.troops {
-            troop.stock.pass(seconds);
-            let ready = troop.stock.ready();
-            if ready == 0 {
-                continue;
-            }
-            let shots = troop.take_shots(seconds).min(ready);
-            if shots == 0 {
-                continue;
-            }
-            let fired = if troop.kind == TroopKind::Mortar {
-                shooting::launch(troop, people, random, &mut self.shells)
-            } else {
-                shooting::shoot(troop, shots, people, skyline, random, &mut events)
-            };
-            if fired == 0 {
-                troop.wait(seconds);
-            } else {
-                troop.stock.spend(fired);
-            }
+            let shells = &mut self.shells;
+            fire(troop, seconds, people, skyline, random, shells, &mut events);
         }
         events
+    }
+}
+
+/// One troop shoots for some seconds, if it can and sees somebody.
+fn fire(
+    troop: &mut Troop,
+    seconds: f32,
+    people: &mut [Person],
+    skyline: &Skyline,
+    random: &mut Random,
+    shells: &mut Vec<Shell>,
+    events: &mut Vec<BattleEvent>,
+) {
+    troop.stock.pass(seconds);
+    let ready = troop.stock.ready();
+    if ready == 0 {
+        return;
+    }
+    let shots = troop.take_shots(seconds).min(ready);
+    if shots == 0 {
+        return;
+    }
+    let fired = if troop.kind == TroopKind::Mortar {
+        shooting::launch(troop, people, random, shells)
+    } else {
+        shooting::shoot(troop, shots, people, skyline, random, events)
+    };
+    if fired == 0 {
+        troop.wait(seconds);
+    } else {
+        troop.stock.spend(fired);
     }
 }

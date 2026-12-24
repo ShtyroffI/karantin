@@ -131,14 +131,6 @@ impl Stock {
         }
     }
 
-    #[cfg(test)]
-    pub fn lose(&mut self, shots: u32) {
-        self.left -= shots;
-        if let Some(magazine) = &mut self.magazine {
-            magazine.loaded = magazine.loaded.min(self.left);
-        }
-    }
-
     fn lacks(&self, shots: u32) -> bool {
         self.full - self.left >= shots
     }
@@ -166,7 +158,6 @@ pub(super) fn deliver(troops: &mut [Troop], seconds: f32) {
 /// The troop in range with the smallest part of its supply left that lacks a whole crate, and the
 /// shots in a crate for it.
 fn neediest(troops: &[Troop], depot: &Troop) -> Option<(usize, u32)> {
-    let range = depot.kind.range();
     troops
         .iter()
         .enumerate()
@@ -174,10 +165,25 @@ fn neediest(troops: &[Troop], depot: &Troop) -> Option<(usize, u32)> {
             let shots = troop.kind.crate_shots()?;
             troop.stock.lacks(shots).then_some((index, troop, shots))
         })
-        .filter(|(_, troop, _)| range.contains(&depot.distance_to(troop)))
+        .filter(|(_, troop, _)| depot.range.contains(&depot.distance_to(troop)))
         .min_by(|(_, a, _), (_, b, _)| {
             // Compares the parts `left / full` without rounding.
             (a.stock.left * b.stock.full).cmp(&(b.stock.left * a.stock.full))
         })
         .map(|(index, _, shots)| (index, shots))
+}
+
+#[cfg(test)]
+mod test_support {
+    use super::Stock;
+
+    impl Stock {
+        /// As if these shots had been fired.
+        pub(in crate::troops) fn lose(&mut self, shots: u32) {
+            self.left -= shots;
+            if let Some(magazine) = &mut self.magazine {
+                magazine.loaded = magazine.loaded.min(self.left);
+            }
+        }
+    }
 }

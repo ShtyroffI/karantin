@@ -16,7 +16,7 @@ fn the_tip_of_a_troop_tool_tells_the_price_or_why_not() {
     let allowed = over(LARGE);
     assert_eq!(
         tip(&session, &allowed).as_deref(),
-        Some("Гарнизон, 8 бойцов, $120")
+        Some("Гарнизон, 8 бойцов, $120, бьёт на 88 м")
     );
     assert_eq!(
         paints(&session, Some(&allowed)),
@@ -44,7 +44,7 @@ fn without_a_tool_a_house_with_a_troop_tells_about_it() {
 
     assert_eq!(
         tip(&session, &over(LARGE)).as_deref(),
-        Some("Миномёт, патроны 100%")
+        Some("Миномёт, патроны 100%, бьёт на 100-500 м")
     );
     // A mortar has two circles.
     assert_eq!(lines(&session, Some(&over(LARGE))).len(), 2);
@@ -118,7 +118,7 @@ fn ranges_keep_their_distance_from_the_walls_of_the_house() {
 
     let drawn = lines(&session, Some(&over(LARGE)));
 
-    let range = TroopKind::Mortar.range();
+    let range = TroopKind::Mortar.range(10.0);
     assert_eq!(drawn.len(), 2);
     for (line, distance) in drawn.iter().zip([*range.start(), *range.end()]) {
         assert!(line.is_closed);
@@ -128,6 +128,34 @@ fn ranges_keep_their_distance_from_the_walls_of_the_house() {
             assert!((nearest - distance).abs() < 0.01, "{nearest}");
         }
     }
+}
+
+/// Checks that the only outline keeps this distance from the walls of the large house.
+fn assert_one_outline(session: &Session, pointer: Option<&Pointer>, distance: f32) {
+    let house = session.ground().house(LARGE).unwrap().footprint.clone();
+    let drawn = lines(session, pointer);
+    assert_eq!(drawn.len(), 1);
+    for &point in &drawn[0].points {
+        let to_walls = edges(house.outline()).map(|wall| wall.distance(point));
+        let nearest = to_walls.fold(f32::INFINITY, f32::min);
+        assert!((nearest - distance).abs() < 0.01, "{nearest}");
+    }
+}
+
+#[test]
+fn every_outline_of_a_garrison_shows_the_range_of_its_house() {
+    let mut session = session();
+    session.key(KeyCode::Digit1);
+    // The house is 10 m high.
+    let farthest = *TroopKind::Garrison.range(10.0).end();
+    assert_eq!(farthest, 88.0);
+
+    assert_one_outline(&session, Some(&over(LARGE)), farthest);
+    session.click(&over(LARGE));
+    session.key(KeyCode::Escape);
+    assert_one_outline(&session, Some(&over(LARGE)), farthest);
+    session.key(KeyCode::KeyC);
+    assert_one_outline(&session, None, farthest);
 }
 
 #[test]
@@ -251,7 +279,7 @@ fn in_battle_a_house_tells_what_its_troop_has_left_with_a_tool_and_without() {
         supply: crates(3, 5),
         ..Stationed::full(TroopKind::Garrison, LARGE)
     }]);
-    let expected = Some("Гарнизон, 8 бойцов, патроны 60%".to_string());
+    let expected = Some("Гарнизон, 8 бойцов, патроны 60%, бьёт на 88 м".to_string());
 
     assert_eq!(tip(&session, &over(LARGE)), expected);
     session.button(HudButton::OpenTroops);

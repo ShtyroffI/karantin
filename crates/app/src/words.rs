@@ -33,6 +33,20 @@ pub fn troop_state(kind: TroopKind, fighters_in_house: u32, supply: Supply) -> S
     parts.join(", ")
 }
 
+/// Adds how far a shooter in a house of this height reaches. A depot does not shoot.
+pub fn with_range(tip: String, kind: TroopKind, house_height: f32) -> String {
+    if kind == TroopKind::Depot {
+        return tip;
+    }
+    let range = kind.range(house_height);
+    let (nearest, farthest) = (*range.start(), *range.end());
+    if nearest > 0.0 {
+        format!("{tip}, бьёт на {nearest:.0}-{farthest:.0} м")
+    } else {
+        format!("{tip}, бьёт на {farthest:.0} м")
+    }
+}
+
 fn depot_state(Supply { left, full, .. }: Supply) -> String {
     let name = troop_name(TroopKind::Depot);
     if left == 0 {
@@ -142,6 +156,15 @@ mod tests {
                 "Снайпер, патроны 100%"
             ]
         );
+    }
+
+    #[test]
+    fn a_shooter_tells_how_far_it_reaches_from_its_house() {
+        let told = |kind| with_range("Войско".to_string(), kind, 29.0);
+
+        assert_eq!(told(TroopKind::Garrison), "Войско, бьёт на 126 м");
+        assert_eq!(told(TroopKind::Mortar), "Войско, бьёт на 100-500 м");
+        assert_eq!(told(TroopKind::Depot), "Войско");
     }
 
     #[test]

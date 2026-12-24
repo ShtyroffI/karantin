@@ -286,12 +286,13 @@ fn part(count: usize, all: usize) -> u32 {
 /// A troop that can be put here and its price.
 fn troop_tip(session: &Session, kind: TroopKind, house: usize, price: u32) -> String {
     let name = words::troop_name(kind);
-    if kind == TroopKind::Garrison {
+    let tip = if kind == TroopKind::Garrison {
         let fighters = words::fighters(fighters_in(session, kind, house));
         format!("{name}, {fighters}, ${price}")
     } else {
         format!("{name}, ${price}")
-    }
+    };
+    words::with_range(tip, kind, height_of(session, house))
 }
 
 /// A troop that stands in a house.
@@ -300,7 +301,13 @@ fn state_tip(session: &Session, troop: Stationed) -> String {
     let supply = troop
         .supply
         .unwrap_or_else(|| troop.kind.full_supply(fighters));
-    words::troop_state(troop.kind, fighters, supply)
+    let state = words::troop_state(troop.kind, fighters, supply);
+    words::with_range(state, troop.kind, height_of(session, troop.house))
+}
+
+fn height_of(session: &Session, house: usize) -> f32 {
+    let building = session.ground().house(house);
+    building.map_or(0.0, |building| building.height)
 }
 
 fn fighters_in(session: &Session, kind: TroopKind, house: usize) -> u32 {
@@ -366,7 +373,7 @@ fn ranges(session: &Session, kind: TroopKind, house: usize) -> Vec<Line> {
     let Some(building) = session.ground().house(house) else {
         return Vec::new();
     };
-    let range = kind.range();
+    let range = kind.range(building.height);
     [*range.start(), *range.end()]
         .into_iter()
         .filter(|&distance| distance > 0.0)

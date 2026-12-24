@@ -28,6 +28,8 @@ const FIGHTERS: RangeInclusive<u32> = 2..=20;
 
 /// Height of a window above the ground, in metres.
 const WINDOW: f32 = 3.0;
+/// How far under the roof the windows of the top floor are, in metres.
+const TOP_FLOOR_BELOW_ROOF: f32 = 2.0;
 /// How high above the roof a sniper holds the rifle, in metres.
 const ABOVE_ROOF: f32 = 1.5;
 /// Zombies closer than this to a house storm it, in metres.
@@ -51,11 +53,6 @@ impl TroopKind {
         Self::Turret,
         Self::Depot,
     ];
-
-    /// How far from the house it shoots or brings ammunition, in metres.
-    pub fn range(self) -> RangeInclusive<f32> {
-        self.numbers().range.clone()
-    }
 
     /// Only a garrison is larger in a larger house. `surface` in square metres.
     pub fn fighters(self, surface: f32) -> u32 {
@@ -103,6 +100,8 @@ pub struct Troop {
     /// The number of the house.
     pub house: usize,
     pub fighters: u32,
+    /// From the walls of the house, in metres.
+    range: RangeInclusive<f32>,
     /// Seconds of storm left for one zombie.
     strength: f32,
     /// Shots that are ready. Parts of a shot add up.
@@ -133,6 +132,7 @@ impl Troop {
             kind,
             house,
             fighters,
+            range: kind.range(building.height),
             strength: kind.strength(fighters),
             ready_shots: 0.0,
             stock: Stock::new(kind, fighters),
@@ -140,10 +140,7 @@ impl Troop {
             walls: footprint.outline().to_vec(),
             middle,
             reach: distances.fold(0.0, f32::max),
-            muzzle_height: match kind {
-                TroopKind::Sniper => building.height + ABOVE_ROOF,
-                _ => WINDOW,
-            },
+            muzzle_height: muzzle_height(kind, building.height),
             doorstep: doorstep(ground.map(), footprint.outline()),
         })
     }
@@ -204,8 +201,7 @@ impl Troop {
 
     /// Zombies within range, the nearest first, with their distances.
     fn zombies_in_range(&self, people: &[Person]) -> Vec<(usize, f32)> {
-        let range = self.kind.range();
-        let farthest = range.end() + self.reach;
+        let farthest = self.range.end() + self.reach;
         let mut zombies: Vec<(usize, f32)> = people
             .iter()
             .enumerate()
@@ -213,10 +209,22 @@ impl Troop {
             .map(|(index, person)| (index, person.ground()))
             .filter(|(_, place)| place.distance_squared(self.middle) <= farthest * farthest)
             .map(|(index, place)| (index, self.nearest_wall(place).distance(place)))
-            .filter(|(_, distance)| range.contains(distance))
+            .filter(|(_, distance)| self.range.contains(distance))
             .collect();
         zombies.sort_by(|a, b| a.1.total_cmp(&b.1));
         zombies
+    }
+}
+
+/// Soldiers look from the top floor, so that they shoot over lower houses.
+fn muzzle_height(kind: TroopKind, house_height: f32) -> f32 {
+    match kind {
+        TroopKind::Sniper => house_height + ABOVE_ROOF,
+        TroopKind::Garrison | TroopKind::Turret => {
+            (house_height - TOP_FLOOR_BELOW_ROOF).max(WINDOW)
+        }
+        // They have no line of sight.
+        TroopKind::Mortar | TroopKind::Depot => WINDOW,
     }
 }
 

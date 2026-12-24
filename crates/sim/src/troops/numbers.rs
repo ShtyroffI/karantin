@@ -15,9 +15,16 @@ const CRATES_PER_SUPPLY: u32 = 4;
 
 const GARRISON_MAGAZINE: u32 = 8;
 
+/// A house this high or lower adds nothing to the range, in metres.
+const LOW_HOUSE: f32 = 6.0;
+const RANGE_PER_METRE_OF_HEIGHT: f32 = 2.0;
+const LARGEST_HEIGHT_BONUS: f32 = 60.0;
+
 pub(super) struct Numbers {
-    /// How far from the house it shoots or brings ammunition, in metres.
+    /// How far from a low house it shoots or brings ammunition, in metres.
     pub range: RangeInclusive<f32>,
+    /// Whether a higher house lets it shoot farther.
+    pub gains_range_with_height: bool,
     /// Of one fighter.
     pub shots_per_second: f32,
     /// Part of the shots that hit.
@@ -41,6 +48,7 @@ pub(super) struct MagazineNumbers {
 
 const GARRISON: Numbers = Numbers {
     range: 0.0..=80.0,
+    gains_range_with_height: true,
     shots_per_second: 0.5,
     accuracy: 0.45,
     storm_seconds: 60.0,
@@ -54,6 +62,7 @@ const GARRISON: Numbers = Numbers {
 
 const MORTAR: Numbers = Numbers {
     range: 100.0..=500.0,
+    gains_range_with_height: false,
     shots_per_second: 0.2,
     accuracy: 1.0,
     storm_seconds: 80.0,
@@ -64,6 +73,7 @@ const MORTAR: Numbers = Numbers {
 
 const SNIPER: Numbers = Numbers {
     range: 0.0..=250.0,
+    gains_range_with_height: true,
     shots_per_second: 1.0 / 1.5,
     accuracy: 1.0,
     storm_seconds: 80.0,
@@ -74,6 +84,7 @@ const SNIPER: Numbers = Numbers {
 
 const TURRET: Numbers = Numbers {
     range: 0.0..=60.0,
+    gains_range_with_height: true,
     shots_per_second: 10.0,
     accuracy: 0.4,
     storm_seconds: 50.0,
@@ -87,6 +98,7 @@ const TURRET: Numbers = Numbers {
 
 const DEPOT: Numbers = Numbers {
     range: 0.0..=150.0,
+    gains_range_with_height: false,
     shots_per_second: 0.0,
     accuracy: 0.0,
     storm_seconds: 80.0,
@@ -104,6 +116,18 @@ impl TroopKind {
             Self::Turret => &TURRET,
             Self::Depot => &DEPOT,
         }
+    }
+
+    /// How far it shoots or brings ammunition from a house of this height, in metres.
+    pub fn range(self, house_height: f32) -> RangeInclusive<f32> {
+        let numbers = self.numbers();
+        let bonus = if numbers.gains_range_with_height {
+            let metres_above = house_height - LOW_HOUSE;
+            (metres_above * RANGE_PER_METRE_OF_HEIGHT).clamp(0.0, LARGEST_HEIGHT_BONUS)
+        } else {
+            0.0
+        };
+        *numbers.range.start()..=numbers.range.end() + bonus
     }
 
     /// Shots that one crate from a depot brings. `None` for a depot, which gets no crates.
