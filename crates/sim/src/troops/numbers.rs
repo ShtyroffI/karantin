@@ -3,6 +3,7 @@
 use std::ops::RangeInclusive;
 
 use super::TroopKind;
+use crate::knob::Knob;
 
 /// Crates in a fresh depot.
 const DEPOT_CRATES: u32 = 40;
@@ -22,13 +23,14 @@ const LARGEST_HEIGHT_BONUS: f32 = 60.0;
 
 pub(super) struct Numbers {
     /// How far from a low house it shoots or brings ammunition, in metres.
-    pub range: RangeInclusive<f32>,
+    pub nearest: f32,
+    pub farthest: Knob,
     /// Whether a higher house lets it shoot farther.
     pub gains_range_with_height: bool,
     /// Of one fighter.
-    pub shots_per_second: f32,
+    pub shots_per_second: Knob,
     /// Part of the shots that hit.
-    pub accuracy: f32,
+    pub accuracy: Knob,
     /// How long one zombie needs to storm an empty house, in seconds.
     pub storm_seconds: f32,
     /// Added to it by every fighter.
@@ -46,11 +48,12 @@ pub(super) struct MagazineNumbers {
     pub reload_seconds: f32,
 }
 
-const GARRISON: Numbers = Numbers {
-    range: 0.0..=80.0,
+static GARRISON: Numbers = Numbers {
+    nearest: 0.0,
+    farthest: Knob::new(80.0),
     gains_range_with_height: true,
-    shots_per_second: 0.5,
-    accuracy: 0.45,
+    shots_per_second: Knob::new(0.5),
+    accuracy: Knob::new(0.45),
     storm_seconds: 60.0,
     storm_seconds_per_fighter: 12.0,
     supply: 3 * GARRISON_MAGAZINE,
@@ -60,33 +63,36 @@ const GARRISON: Numbers = Numbers {
     }),
 };
 
-const MORTAR: Numbers = Numbers {
-    range: 100.0..=500.0,
+static MORTAR: Numbers = Numbers {
+    nearest: 100.0,
+    farthest: Knob::new(500.0),
     gains_range_with_height: false,
-    shots_per_second: 0.2,
-    accuracy: 1.0,
+    shots_per_second: Knob::new(0.2),
+    accuracy: Knob::new(1.0),
     storm_seconds: 80.0,
     storm_seconds_per_fighter: 0.0,
     supply: 12,
     magazine: None,
 };
 
-const SNIPER: Numbers = Numbers {
-    range: 0.0..=250.0,
+static SNIPER: Numbers = Numbers {
+    nearest: 0.0,
+    farthest: Knob::new(250.0),
     gains_range_with_height: true,
-    shots_per_second: 1.0 / 1.5,
-    accuracy: 1.0,
+    shots_per_second: Knob::new(1.0 / 1.5),
+    accuracy: Knob::new(1.0),
     storm_seconds: 80.0,
     storm_seconds_per_fighter: 0.0,
     supply: 40,
     magazine: None,
 };
 
-const TURRET: Numbers = Numbers {
-    range: 0.0..=60.0,
+static TURRET: Numbers = Numbers {
+    nearest: 0.0,
+    farthest: Knob::new(60.0),
     gains_range_with_height: true,
-    shots_per_second: 10.0,
-    accuracy: 0.4,
+    shots_per_second: Knob::new(10.0),
+    accuracy: Knob::new(0.4),
     storm_seconds: 50.0,
     storm_seconds_per_fighter: 0.0,
     supply: 400,
@@ -96,11 +102,12 @@ const TURRET: Numbers = Numbers {
     }),
 };
 
-const DEPOT: Numbers = Numbers {
-    range: 0.0..=150.0,
+static DEPOT: Numbers = Numbers {
+    nearest: 0.0,
+    farthest: Knob::new(150.0),
     gains_range_with_height: false,
-    shots_per_second: 0.0,
-    accuracy: 0.0,
+    shots_per_second: Knob::new(0.0),
+    accuracy: Knob::new(0.0),
     storm_seconds: 80.0,
     storm_seconds_per_fighter: 0.0,
     supply: DEPOT_CRATES,
@@ -127,7 +134,22 @@ impl TroopKind {
         } else {
             0.0
         };
-        *numbers.range.start()..=numbers.range.end() + bonus
+        numbers.nearest..=numbers.farthest.get() + bonus
+    }
+
+    /// How far it shoots from a low house, in metres.
+    pub fn farthest(self) -> &'static Knob {
+        &self.numbers().farthest
+    }
+
+    /// Of one fighter.
+    pub fn shots_per_second(self) -> &'static Knob {
+        &self.numbers().shots_per_second
+    }
+
+    /// Part of the shots that hit.
+    pub fn accuracy(self) -> &'static Knob {
+        &self.numbers().accuracy
     }
 
     /// Shots that one crate from a depot brings. `None` for a depot, which gets no crates.

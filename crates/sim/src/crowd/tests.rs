@@ -201,13 +201,13 @@ fn the_outbreak_starts_with_five_neighbours_after_ten_seconds() {
         .iter()
         .filter(|person| person.health == Health::Bitten);
     let places: Vec<Vec2> = bitten.map(Person::ground).collect();
-    assert_eq!(places.len(), FIRST_INFECTED);
+    assert_eq!(places.len(), FIRST_INFECTED.get() as usize);
     assert!(places.iter().all(|place| place.distance(places[0]) < 60.0));
 
     walk_for(&mut crowd, 4);
     assert_eq!(crowd.census().zombies, 0);
     walk_for(&mut crowd, 7);
-    assert!(crowd.census().zombies >= FIRST_INFECTED);
+    assert!(crowd.census().zombies >= FIRST_INFECTED.get() as usize);
 }
 
 #[test]
@@ -651,7 +651,7 @@ fn every_place_of_the_outbreak_infects_five_far_from_the_zones() {
         .iter()
         .filter(|person| person.health == Health::Bitten)
         .collect();
-    assert_eq!(bitten.len(), 4 * FIRST_INFECTED);
+    assert_eq!(bitten.len(), 4 * FIRST_INFECTED.get() as usize);
     // From one place they would all be neighbours.
     let first = bitten[0].ground();
     let spread = bitten.iter().map(|person| person.ground().distance(first));

@@ -15,6 +15,7 @@ use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Theme, Window};
 
+use crate::dev_menu::DevMenu;
 use crate::hud::Hud;
 use crate::overlay::Overlay;
 
@@ -28,6 +29,7 @@ pub struct GameWindow {
     pub overlay: Overlay,
     /// The panel of the defence. The free city leaves it empty.
     pub hud: Hud,
+    pub dev_menu: DevMenu,
     pub camera: Camera,
 }
 
@@ -45,7 +47,7 @@ impl GameWindow {
         let window = Arc::new(event_loop.create_window(attributes)?);
         let renderer = Renderer::new(city)?;
         let surface = renderer.create_surface();
-        let (overlay, hud) = attach(&window, &surface, &info_text(city, help))?;
+        let (overlay, hud, dev_menu) = attach(&window, &surface, &info_text(city, help))?;
 
         let mut game_window = Self {
             camera: Camera::new(city.size),
@@ -54,6 +56,7 @@ impl GameWindow {
             surface,
             overlay,
             hud,
+            dev_menu,
         };
         game_window.resize(game_window.window.inner_size());
         Ok(game_window)
@@ -89,7 +92,7 @@ impl GameWindow {
     /// Tells whether the cursor is over the text or the panel and not over the city.
     pub fn is_over_text(&self, position: PhysicalPosition<f64>) -> bool {
         let point = self.ns_point(position);
-        self.overlay.covers(point) || self.hud.covers(point)
+        self.overlay.covers(point) || self.hud.covers(point) || self.dev_menu.covers(point)
     }
 
     /// A point of the window as macOS counts it.
@@ -137,7 +140,7 @@ fn attach(
     window: &Window,
     surface: &WindowSurface,
     info_text: &str,
-) -> Result<(Overlay, Hud), Box<dyn Error>> {
+) -> Result<(Overlay, Hud, DevMenu), Box<dyn Error>> {
     let thread = MainThreadMarker::new().ok_or("the window must live on the main thread")?;
     let RawWindowHandle::AppKit(handle) = window.window_handle()?.as_raw() else {
         return Err("this is not a macOS window".into());
@@ -155,7 +158,7 @@ fn attach(
     base.insertSublayer_atIndex(layer, 0);
     let overlay =
         Overlay::new(view, info_text, thread).ok_or("macOS has no icon for the button")?;
-    Ok((overlay, Hud::new(view, thread)))
+    Ok((overlay, Hud::new(view, thread), DevMenu::new(view, thread)))
 }
 
 #[cfg(test)]

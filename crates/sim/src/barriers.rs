@@ -7,6 +7,7 @@ use std::sync::Arc;
 use glam::Vec2;
 
 use crate::defences::{Defences, Edge, GATE_LENGTH, ON_WALL, WornPiece};
+use crate::knob::Knob;
 pub use crate::walk_map::Barrier;
 use crate::walk_map::WalkMap;
 
@@ -14,8 +15,9 @@ use crate::walk_map::WalkMap;
 const PIECE_LENGTH: f32 = 6.0;
 const THICKNESS: f32 = 2.0;
 /// How long one zombie needs to break a piece, in seconds. Ten zombies need a tenth of it.
-const WALL_STRENGTH: f32 = 120.0;
-const GATE_STRENGTH: f32 = 90.0;
+pub static WALL_STRENGTH: Knob = Knob::new(120.0);
+/// The part of it that a gate has.
+const GATE_STRENGTH: f32 = 0.75;
 
 pub struct Piece {
     pub edge: Edge,
@@ -23,7 +25,7 @@ pub struct Piece {
     /// The number of the wall it is a part of. Parts of one wall meet end to end, so they share
     /// cells without covering for each other.
     wall: usize,
-    /// Seconds of work left for one zombie.
+    /// The part that is left, zero or less when the piece is broken.
     strength: f32,
     /// All cells under the piece, those held by other pieces too.
     cells: Vec<usize>,
@@ -32,7 +34,7 @@ pub struct Piece {
 impl Piece {
     /// From 1 for a whole piece to 0 for a broken one.
     pub fn strength(&self) -> f32 {
-        (self.strength / strength_of(self.kind)).max(0.0)
+        self.strength.max(0.0)
     }
 
     fn is_standing(&self) -> bool {
@@ -88,7 +90,7 @@ impl Barriers {
     pub fn hit(&mut self, map: &mut Arc<WalkMap>, piece: usize, seconds: f32) -> bool {
         let target = &mut self.pieces[piece];
         let was_standing = target.is_standing();
-        target.strength -= seconds;
+        target.strength -= seconds / strength_of(target.kind);
         let has_fallen = was_standing && !target.is_standing();
         if has_fallen {
             self.release_cells(Arc::make_mut(map), piece);
@@ -156,7 +158,7 @@ pub fn planned(defences: &Defences) -> Vec<Piece> {
                 let left = on_it.fold(1.0, |left, worn| worn.strength.min(left));
                 Piece {
                     wall,
-                    strength: left * piece.strength,
+                    strength: left,
                     ..piece
                 }
             })
@@ -164,10 +166,11 @@ pub fn planned(defences: &Defences) -> Vec<Piece> {
         .collect()
 }
 
+/// In seconds of work of one zombie.
 fn strength_of(kind: Barrier) -> f32 {
     match kind {
-        Barrier::Wall => WALL_STRENGTH,
-        Barrier::Gate => GATE_STRENGTH,
+        Barrier::Wall => WALL_STRENGTH.get(),
+        Barrier::Gate => WALL_STRENGTH.get() * GATE_STRENGTH,
     }
 }
 
@@ -212,7 +215,7 @@ fn piece(edge: Edge, start: f32, end: f32, kind: Barrier) -> Piece {
         },
         kind,
         wall: 0,
-        strength: strength_of(kind),
+        strength: 1.0,
         cells: Vec::new(),
     }
 }
@@ -297,9 +300,9 @@ mod tests {
         let cell = map.grid().cell_at(Vec2::new(0.0, 40.0)).unwrap();
         let piece = barriers.piece_at(cell).unwrap();
 
-        assert!(!barriers.hit(&mut map, piece, WALL_STRENGTH * 0.75));
+        assert!(!barriers.hit(&mut map, piece, WALL_STRENGTH.get() * 0.75));
         assert!((barriers.pieces()[piece].strength() - 0.25).abs() < 0.01);
-        assert!(barriers.hit(&mut map, piece, WALL_STRENGTH));
+        assert!(barriers.hit(&mut map, piece, WALL_STRENGTH.get()));
         assert!(!barriers.hit(&mut map, piece, 1.0), "it falls only once");
         assert_eq!(barriers.piece_at(cell), None);
         assert!(map.is_open_for(Walker::Infected, cell));

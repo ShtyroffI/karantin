@@ -55,6 +55,9 @@ pub trait Play {
     /// A button of the panel.
     fn button(&mut self, _button: HudButton) {}
 
+    /// The menu of the developer has changed the balance.
+    fn show_new_numbers(&mut self) {}
+
     /// A left click on the city.
     fn click(&mut self, _window: &GameWindow, _cursor: PhysicalPosition<f64>) {}
 

@@ -10,7 +10,7 @@ use sim::crowd::Census;
 
 use crate::world_clock::Speed;
 
-const MARGIN: f64 = 14.0;
+pub const MARGIN: f64 = 14.0;
 const PADDING: f64 = 9.0;
 const CORNER_RADIUS: f64 = 8.0;
 const FONT_SIZE: f64 = 13.0;
@@ -169,7 +169,7 @@ impl Overlay {
     }
 }
 
-fn text(content: &str, thread: MainThreadMarker) -> Retained<NSTextField> {
+pub fn text(content: &str, thread: MainThreadMarker) -> Retained<NSTextField> {
     let label = NSTextField::labelWithString(&NSString::from_str(content), thread);
     // SAFETY: the constant is provided by AppKit and never changes.
     let weight = unsafe { NSFontWeightRegular };
@@ -190,7 +190,7 @@ fn small_grey_text(thread: MainThreadMarker) -> Retained<NSTextField> {
 }
 
 /// A dark translucent plate around the content.
-fn panel(content: &NSView, thread: MainThreadMarker) -> Retained<NSVisualEffectView> {
+pub fn panel(content: &NSView, thread: MainThreadMarker) -> Retained<NSVisualEffectView> {
     let panel = NSVisualEffectView::new(thread);
     panel.setMaterial(NSVisualEffectMaterial::HUDWindow);
     panel.setBlendingMode(NSVisualEffectBlendingMode::WithinWindow);
@@ -240,7 +240,7 @@ fn toggle_button(
     Some(button)
 }
 
-fn activate(constraints: &[Retained<NSLayoutConstraint>]) {
+pub fn activate(constraints: &[Retained<NSLayoutConstraint>]) {
     NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(constraints));
 }
 

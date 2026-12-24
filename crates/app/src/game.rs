@@ -9,12 +9,14 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::PhysicalKey;
+use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::WindowId;
 
 use crate::controls::Controls;
+use crate::dev_menu::MenuRequest;
 use crate::frames::Pace;
 use crate::game_window::GameWindow;
+use crate::hud::HudButton;
 use crate::play::{Frame, Play};
 use crate::pointer::ClickDetector;
 
@@ -79,6 +81,11 @@ impl Game {
         let limited = elapsed.min(LONGEST_FRAME);
         self.controls.advance(limited, &mut window.camera);
         window.overlay.update();
+        match window.dev_menu.update() {
+            Some(MenuRequest::NewGame) => self.play.button(HudButton::NewGame),
+            Some(MenuRequest::ShowNumbers) => self.play.show_new_numbers(),
+            None => {}
+        }
         let frame = Frame {
             elapsed: limited,
             frame_rate: self.pace.frame_rate,
@@ -125,6 +132,8 @@ impl Game {
             if self.clicks.release() {
                 self.play.click(window, cursor);
             }
+        } else if window.dev_menu.covers(window.ns_point(cursor)) {
+            // The menu may lie over the panel.
         } else if let Some(button) = window.hud.button_at(window.ns_point(cursor)) {
             self.play.button(button);
         } else if !window.is_over_text(cursor) {
@@ -175,6 +184,9 @@ impl ApplicationHandler for Game {
                     self.controls.key(key, is_pressed);
                     if is_pressed && !event.repeat {
                         self.play.key(key);
+                        if let (KeyCode::KeyT, Some(window)) = (key, &self.window) {
+                            window.dev_menu.toggle();
+                        }
                     }
                 }
             }

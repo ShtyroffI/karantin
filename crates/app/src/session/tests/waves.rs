@@ -32,7 +32,7 @@ fn finish(session: &mut Session, healthy: usize, residents: usize, wear: Wear) {
 fn win_and_go_on(session: &mut Session, saved: usize) {
     session.key(KeyCode::Space);
     session.key(KeyCode::Space);
-    finish(session, saved, session.wave().residents, Wear::default());
+    finish(session, saved, session.wave().residents(), Wear::default());
     assert_eq!(session.button(HudButton::Next), Some(Command::NextWave));
     session.next_wave(test_city::ground(), 1);
 }
@@ -46,7 +46,7 @@ fn three_won_waves_lead_to_the_end_and_back_to_the_start() {
 
     let mut money = session.money();
     for (saved, number) in [(1000, 2), (2000, 3)] {
-        let reward = WAVES[number - 2].reward.unwrap() + saved as u32;
+        let reward = WAVES[number - 2].reward().unwrap() + saved as u32;
         let revision = session.revision();
         win_and_go_on(&mut session, saved);
 
@@ -56,7 +56,7 @@ fn three_won_waves_lead_to_the_end_and_back_to_the_start() {
         assert_eq!(session.money(), money);
         assert_eq!(
             session.plan().residents().len(),
-            WAVES[number - 1].residents
+            WAVES[number - 1].residents()
         );
         // The survivors stay where they stood.
         assert_eq!(session.plan().residents()[saved - 1], Vec3::ZERO);
@@ -65,7 +65,7 @@ fn three_won_waves_lead_to_the_end_and_back_to_the_start() {
     }
 
     session.key(KeyCode::Space);
-    finish(&mut session, 5000, WAVES[2].residents, Wear::default());
+    finish(&mut session, 5000, WAVES[2].residents(), Wear::default());
     assert_eq!(session.reward(), None);
     assert_eq!(session.button(HudButton::Next), None);
     assert_eq!(session.button(HudButton::NewGame), Some(Command::StartOver));
@@ -90,7 +90,7 @@ fn a_lost_wave_is_played_again_with_the_same_money_and_defences() {
     session.button(HudButton::OpenTroops);
     session.button(HudButton::Tool(Tool::Troop(TroopKind::Depot)));
     session.click(&over(SMALL));
-    finish(&mut session, 0, WAVES[1].residents, Wear::default());
+    finish(&mut session, 0, WAVES[1].residents(), Wear::default());
 
     assert_eq!(session.reward(), None);
     assert_eq!(session.button(HudButton::Next), None);

@@ -45,7 +45,7 @@ pub fn free_ground(city: Arc<CityMap>) -> Arc<Ground> {
 
 /// Nothing is built yet, and the residents stand beside their houses.
 pub fn new_plan(ground: &Arc<Ground>, seed: u64) -> Plan {
-    Plan::new(ground.clone(), ground.settle(WAVES[0].residents, seed))
+    Plan::new(ground.clone(), ground.settle(WAVES[0].residents(), seed))
 }
 
 /// A fixed defence for measurements: a square zone with a gate in each side and troops beside
@@ -153,7 +153,8 @@ mod tests {
             let room = city.size / 2.0 - arena.center.abs();
 
             assert!(room.min_element() >= arena.radius, "{}", wave.surface);
-            assert_eq!(ground.settle(wave.residents, 1).len(), wave.residents);
+            let residents = wave.residents();
+            assert_eq!(ground.settle(residents, 1).len(), residents);
         }
     }
 

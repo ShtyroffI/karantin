@@ -6,8 +6,7 @@ use game::{PER_SURVIVOR, Plan, WAVES, Wave};
 use sim::defences::Defences;
 use sim::ground::Ground;
 
-use super::{Command, Session, Stage};
-use crate::hud::HudButton;
+use super::{Session, Stage};
 
 /// What a won wave pays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,23 +33,12 @@ impl Session {
     pub fn reward(&self) -> Option<Reward> {
         match &self.stage {
             Stage::Result(_, outcome) if outcome.is_victory => {
-                self.wave().reward.map(|for_wave| Reward {
+                self.wave().reward().map(|for_wave| Reward {
                     for_wave,
                     for_survivors: outcome.saved as u32 * PER_SURVIVOR,
                 })
             }
             _ => None,
-        }
-    }
-
-    /// What the buttons of the result ask for.
-    pub(super) fn leave_result(&self, button: HudButton) -> Option<Command> {
-        if !matches!(self.stage, Stage::Result(..)) {
-            return None;
-        }
-        match button {
-            HudButton::Next => self.reward().map(|_| Command::NextWave),
-            _ => Some(Command::StartOver),
         }
     }
 
@@ -78,7 +66,7 @@ impl Session {
             ..self.plan.defences().clone()
         };
         let mut residents = aftermath.survivors.clone();
-        let newcomers = WAVES[wave].residents.saturating_sub(residents.len());
+        let newcomers = WAVES[wave].residents().saturating_sub(residents.len());
         residents.extend(ground.settle(newcomers, seed));
         let money = self.money() + reward.for_wave + reward.for_survivors;
         let plan = Plan::with_money(ground.clone(), residents, survived, money);
@@ -87,7 +75,7 @@ impl Session {
 
     /// The first wave again with nothing built. `ground` is that of the first wave.
     pub fn start_over(&mut self, ground: Arc<Ground>, seed: u64) {
-        let residents = ground.settle(WAVES[0].residents, seed);
+        let residents = ground.settle(WAVES[0].residents(), seed);
         let plan = Plan::new(ground.clone(), residents);
         self.open_preparation(0, ground, plan);
     }

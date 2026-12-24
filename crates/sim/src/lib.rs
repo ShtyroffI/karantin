@@ -14,6 +14,7 @@ mod grid;
 pub mod ground;
 mod homes;
 mod hunt;
+pub mod knob;
 mod neighbours;
 mod outlying;
 pub mod person;

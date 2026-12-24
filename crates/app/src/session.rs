@@ -183,7 +183,8 @@ impl Session {
             HudButton::Speed(speed) => self.clock.set_speed(speed),
             HudButton::OpenTroops => self.toggle_shop(),
             HudButton::RepairAll | HudButton::RefillAll => self.mend_all(button),
-            HudButton::Next | HudButton::NewGame => return self.leave_result(button),
+            HudButton::Next => return self.reward().map(|_| Command::NextWave),
+            HudButton::NewGame => return Some(Command::StartOver),
         }
         None
     }
@@ -295,6 +296,11 @@ impl Session {
             Ok(false) => self.forget_refusal(),
             Err(refusal) => self.notice = Some(Notice::Refused(refusal)),
         }
+    }
+
+    /// The numbers of the troops have changed, so the plan means something else now.
+    pub fn show_new_numbers(&mut self) {
+        self.take_change(Ok(true));
     }
 
     fn sell_everything(&mut self) {

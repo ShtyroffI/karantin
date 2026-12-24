@@ -109,7 +109,7 @@ pub(super) fn shoot(
         };
         events.push(BattleEvent::Shot { from, to });
         fired += 1;
-        if random.fraction() < troop.kind.numbers().accuracy {
+        if random.fraction() < troop.kind.accuracy().get() {
             killed.push(index);
             target = targets.next();
         }

@@ -4,6 +4,7 @@ mod battle;
 mod builder;
 mod controls;
 mod defence;
+mod dev_menu;
 mod effects;
 mod frames;
 mod free;

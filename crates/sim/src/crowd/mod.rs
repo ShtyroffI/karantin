@@ -20,6 +20,7 @@ use crate::barriers::{Barriers, Piece};
 use crate::defences::{Defences, Edge};
 use crate::ground::Ground;
 use crate::hunt::Hunt;
+use crate::knob::Knob;
 use crate::neighbours::Neighbours;
 use crate::person::{Goal, Health, Person};
 use crate::places::{Place, Places};
@@ -27,6 +28,7 @@ use crate::random::Random;
 use crate::refuge::Surroundings;
 use crate::troops::{Army, BattleEvent, Troop, TroopKind};
 use crate::walk_map::{WalkMap, Walker};
+pub use zombies::ZOMBIE_HASTE;
 
 /// How often the world moves.
 pub const STEPS_PER_SECOND: u32 = 20;
@@ -54,14 +56,14 @@ const SMALLEST_PUSH: f32 = 0.04;
 const LANE_SPREAD: f32 = 8.0;
 
 const STEPS_BEFORE_OUTBREAK: u32 = 10 * STEPS_PER_SECOND;
-const FIRST_INFECTED: usize = 5;
+/// In every place of the outbreak.
+pub static FIRST_INFECTED: Knob = Knob::new(5.0);
 /// The outbreak never starts closer than this to a safe zone, in metres.
 const OUTBREAK_DISTANCE: f32 = 150.0;
 /// Its places keep this part of the radius of the arena between them, if they can.
 const OUTBREAKS_APART: f32 = 0.5;
-/// Seconds between a bite and its result.
-const FASTEST_TURN: f32 = 5.0;
-const SLOWEST_TURN: f32 = 10.0;
+/// Seconds between a bite and its result at most. The fastest need half of it.
+pub static SLOWEST_TURN: Knob = Knob::new(10.0);
 /// Finding ways takes the most time, so it runs beside the steps and does not start at every one.
 /// Should it take longer than these steps, the crowd waits for it.
 const STEPS_BETWEEN_SEARCHES: u32 = 5;
@@ -263,7 +265,7 @@ impl Crowd {
             .filter(|&index| self.may_fall_ill(&self.people[index]))
             .collect();
         nearest.sort_by(|&a, &b| distance(a).total_cmp(&distance(b)));
-        for &index in nearest.iter().take(FIRST_INFECTED) {
+        for &index in nearest.iter().take(FIRST_INFECTED.get() as usize) {
             self.bite(index);
         }
     }
@@ -315,7 +317,8 @@ impl Crowd {
     }
 
     fn bite(&mut self, index: usize) {
-        let seconds = self.random.between(FASTEST_TURN, SLOWEST_TURN);
+        let slowest = SLOWEST_TURN.get();
+        let seconds = self.random.between(slowest / 2.0, slowest);
         self.people[index].bite((seconds * STEPS_PER_SECOND as f32) as u32);
     }
 

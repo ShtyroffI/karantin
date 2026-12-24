@@ -11,7 +11,7 @@ use sim::troops::TroopKind;
 
 use crate::prices::troop_price;
 use crate::refusal::Refusal;
-use crate::waves::BUDGET;
+use crate::waves::START_MONEY;
 use crate::worth::{is_of_gate, worth};
 
 /// All zones together may cover this part of the arena.
@@ -32,7 +32,7 @@ impl Plan {
             ground,
             residents,
             defences: Defences::default(),
-            funds: BUDGET,
+            funds: START_MONEY.get() as u32,
         }
     }
 
@@ -341,6 +341,7 @@ mod tests {
     mod money;
 
     use super::*;
+    use crate::waves::BUDGET;
     use sim::arena::Arena;
     use sim::city::{Building, CityMap};
 

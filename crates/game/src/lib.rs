@@ -15,4 +15,4 @@ pub use prices::{Prices, troop_price, wall_price};
 pub use refusal::Refusal;
 pub use repair::WornWall;
 pub use tool::Tool;
-pub use waves::{BUDGET, PER_SURVIVOR, WAVES, Wave};
+pub use waves::{BUDGET, PER_SURVIVOR, START_MONEY, WAVES, Wave};

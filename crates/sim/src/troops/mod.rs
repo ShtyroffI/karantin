@@ -186,7 +186,7 @@ impl Troop {
 
     /// Takes the shots that have become ready in this many seconds.
     fn take_shots(&mut self, seconds: f32) -> u32 {
-        let rate = self.kind.numbers().shots_per_second * self.fighters as f32;
+        let rate = self.kind.shots_per_second().get() * self.fighters as f32;
         self.ready_shots += rate * seconds;
         let shots = self.ready_shots.floor();
         self.ready_shots -= shots;
