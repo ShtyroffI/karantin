@@ -7,12 +7,32 @@ use glam::Vec2;
 use render::Camera;
 use winit::keyboard::KeyCode;
 
-/// Shown to the player. Keep in step with the code below.
-pub const HELP: &str = "\
+/// Shown to the player in the game. Keep in step with the code.
+pub const DEFENCE_HELP: &str = "\
+WASD, стрелки: двигать карту
+Левая кнопка: тянуть или ставить
+Колесо, два пальца: приблизить
+Q и E: повернуть, R и F: наклонить
+C: дальность всех войск
+Esc: убрать инструмент
+
+До боя
+1–4: войска
+B: зона, Z: стена, G: ворота
+Enter: замкнуть зону
+Правая кнопка: отменить или продать
+Пробел: начать
+
+В бою
+Пробел: пауза
+1, 2, 3: скорость x1, x2, x4
+«Войска»: докупить";
+
+/// Shown to the player in the free city.
+pub const FREE_HELP: &str = "\
 WASD или стрелки: двигать карту
 Левая кнопка мыши: тянуть карту
 Колесо или два пальца: приблизить
-Правая кнопка: позвать жителей в точку
 Q и E: повернуть
 R и F: наклонить
 Пробел: пауза

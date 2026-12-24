@@ -1,0 +1,297 @@
+use game::Tool;
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+use sim::troops::TroopKind;
+
+use super::*;
+use crate::hud::screen::Item;
+use crate::hud::{Price, Prices, ShopState};
+
+const WIDE: NSSize = NSSize::new(1440.0, 874.0);
+const SMALLEST: NSSize = NSSize::new(640.0, 400.0);
+
+/// A generous guess, so that real texts are not wider.
+fn measure(text: &str, style: TextStyle) -> f64 {
+    text.chars().count() as f64 * style.font_size() * 0.6
+}
+
+fn shop() -> ShopState {
+    let price = |tool, text: &str, is_affordable| {
+        let text = text.to_string();
+        (
+            tool,
+            Price {
+                text,
+                is_affordable,
+            },
+        )
+    };
+    ShopState {
+        money: 183,
+        chosen: Some(Tool::Wall),
+        prices: Prices(vec![
+            price(Tool::Troop(TroopKind::Garrison), "$30-$300", true),
+            price(Tool::Troop(TroopKind::Mortar), "$200", false),
+            price(Tool::Zone, "$1/м", true),
+        ]),
+    }
+}
+
+fn preparation() -> HudState {
+    HudState::Preparation(PreparationState {
+        shop: shop(),
+        coverage: 17,
+        largest_coverage: 30,
+        safe: 22,
+        are_ranges_shown: false,
+        message: Some("Не хватает денег".to_string()),
+    })
+}
+
+fn battle(speed: Option<Speed>, shop: Option<ShopState>) -> HudState {
+    HudState::Battle(BattleState {
+        remaining: 81,
+        zombies: 570,
+        speed,
+        shop,
+        message: None,
+    })
+}
+
+fn result(is_victory: bool) -> HudState {
+    HudState::Result(ResultState {
+        is_victory,
+        saved: 34,
+        saved_people: 1020,
+        all_people: 3000,
+    })
+}
+
+fn texts(screen: &Screen) -> Vec<(&str, TextStyle)> {
+    screen
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text { text, style, .. } => Some((text.as_str(), *style)),
+            Item::Box { .. } => None,
+        })
+        .collect()
+}
+
+fn buttons(screen: &Screen) -> Vec<(HudButton, BoxStyle, NSRect)> {
+    screen
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Box {
+                frame,
+                style,
+                button: Some(button),
+            } => Some((*button, *style, *frame)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn style_of(screen: &Screen, wanted: HudButton) -> Option<BoxStyle> {
+    buttons(screen)
+        .into_iter()
+        .find_map(|(button, style, _)| (button == wanted).then_some(style))
+}
+
+fn centre(frame: NSRect) -> NSPoint {
+    NSPoint::new(
+        frame.origin.x + frame.size.width / 2.0,
+        frame.origin.y + frame.size.height / 2.0,
+    )
+}
+
+fn overlap(a: NSRect, b: NSRect) -> bool {
+    a.origin.x < b.origin.x + b.size.width
+        && b.origin.x < a.origin.x + a.size.width
+        && a.origin.y < b.origin.y + b.size.height
+        && b.origin.y < a.origin.y + a.size.height
+}
+
+fn assert_nothing_overlaps(state: &HudState, window: NSSize) {
+    let screen = screen(state, window, &measure);
+    let buttons: Vec<_> = buttons(&screen)
+        .into_iter()
+        .map(|(.., frame)| frame)
+        .collect();
+    let texts: Vec<_> = screen
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text { frame, text, .. } => Some((*frame, text)),
+            Item::Box { .. } => None,
+        })
+        .collect();
+    for (index, button) in buttons.iter().enumerate() {
+        for other in &buttons[index + 1..] {
+            assert!(!overlap(*button, *other), "{button:?} and {other:?}");
+        }
+    }
+    for (index, (frame, text)) in texts.iter().enumerate() {
+        assert!(frame.origin.x >= 0.0 && frame.origin.x + frame.size.width <= window.width);
+        assert!(
+            frame.origin.y + frame.size.height <= window.height,
+            "{text}"
+        );
+        for (other, other_text) in &texts[index + 1..] {
+            assert!(!overlap(*frame, *other), "{text} and {other_text}");
+        }
+    }
+}
+
+#[test]
+fn nothing_overlaps_in_the_smallest_and_in_a_wide_window() {
+    for window in [SMALLEST, WIDE] {
+        for state in [
+            preparation(),
+            battle(None, Some(shop())),
+            battle(Some(Speed::Normal), None),
+            result(false),
+        ] {
+            assert_nothing_overlaps(&state, window);
+        }
+    }
+}
+
+#[test]
+fn preparation_tells_the_coverage_the_prices_and_the_money() {
+    let screen = screen(&preparation(), WIDE, &measure);
+    let texts = texts(&screen);
+
+    for expected in [
+        ("МАКС. ПОКРЫТИЕ: 17% ИЗ 30%", TextStyle::Body),
+        (
+            "ЖИТЕЛИ В БЕЗОПАСНОСТИ: 22% - НАЖМИТЕ Пробел, ЧТОБЫ НАЧАТЬ",
+            TextStyle::Green,
+        ),
+        ("Не хватает денег", TextStyle::Warning),
+        ("$30-$300", TextStyle::Price),
+        ("$200", TextStyle::Unaffordable),
+        ("$183", TextStyle::Money),
+        ("ВЫЗОВ", TextStyle::Header),
+        ("[Прб] ГОТОВ", TextStyle::Body),
+    ] {
+        assert!(texts.contains(&expected), "{expected:?}");
+    }
+}
+
+#[test]
+fn each_button_of_the_preparation_is_found_under_its_middle() {
+    let screen = screen(&preparation(), SMALLEST, &measure);
+    let buttons = buttons(&screen);
+
+    assert_eq!(buttons.len(), 10);
+    for (button, _, frame) in buttons {
+        assert_eq!(screen.button_at(centre(frame)), Some(button));
+    }
+}
+
+#[test]
+fn the_square_of_a_troop_belongs_to_its_button() {
+    let screen = screen(&preparation(), WIDE, &measure);
+    let mark = screen.items.iter().find_map(|item| match item {
+        Item::Box {
+            frame,
+            style: BoxStyle::Mark(TroopKind::Garrison),
+            ..
+        } => Some(*frame),
+        _ => None,
+    });
+
+    let button = mark.and_then(|frame| screen.button_at(centre(frame)));
+    assert_eq!(
+        button,
+        Some(HudButton::Tool(Tool::Troop(TroopKind::Garrison)))
+    );
+}
+
+#[test]
+fn the_chosen_tool_stands_out() {
+    let screen = screen(&preparation(), WIDE, &measure);
+
+    let style = |tool| style_of(&screen, HudButton::Tool(tool));
+    assert_eq!(style(Tool::Wall), Some(BoxStyle::Chosen));
+    assert_eq!(style(Tool::Zone), Some(BoxStyle::Button));
+}
+
+#[test]
+fn the_map_is_free_above_the_strip() {
+    let screen = screen(&preparation(), WIDE, &measure);
+
+    assert!(screen.covers(NSPoint::new(700.0, 860.0)));
+    assert!(screen.covers(NSPoint::new(720.0, 20.0)));
+    assert!(!screen.covers(NSPoint::new(700.0, 400.0)));
+    assert_eq!(screen.button_at(NSPoint::new(700.0, 860.0)), None);
+}
+
+#[test]
+fn battle_shows_who_is_left_and_the_current_speed() {
+    let screen = screen(&battle(Some(Speed::Double), None), WIDE, &measure);
+    let texts = texts(&screen);
+
+    assert!(texts.contains(&("Осталось жителей 81%", TextStyle::Green)));
+    assert!(texts.contains(&("Зомби 570", TextStyle::Body)));
+    assert!(!texts.iter().any(|(text, _)| *text == "Пауза"));
+    let style = |speed| style_of(&screen, HudButton::Speed(speed));
+    assert_eq!(style(Speed::Double), Some(BoxStyle::Green));
+    assert_eq!(style(Speed::Normal), Some(BoxStyle::Button));
+    assert_eq!(
+        style_of(&screen, HudButton::OpenTroops),
+        Some(BoxStyle::Troops)
+    );
+    assert_eq!(style_of(&screen, HudButton::Ready), None);
+}
+
+#[test]
+fn a_paused_battle_with_the_shop_shows_only_troops_and_money() {
+    let screen = screen(&battle(None, Some(shop())), WIDE, &measure);
+    let texts = texts(&screen);
+
+    assert!(texts.contains(&("Пауза", TextStyle::Body)));
+    assert!(texts.contains(&("Гарнизон", TextStyle::Body)));
+    assert!(!texts.iter().any(|(text, _)| *text == "[1]"));
+    assert!(texts.contains(&("$183", TextStyle::Money)));
+    assert!(!texts.iter().any(|(text, _)| *text == "СТРОЙКА"));
+    assert!(
+        buttons(&screen)
+            .iter()
+            .all(|(_, style, _)| *style != BoxStyle::Green)
+    );
+    assert_eq!(
+        style_of(&screen, HudButton::OpenTroops),
+        Some(BoxStyle::TroopsOpen)
+    );
+}
+
+#[test]
+fn result_tells_who_won_and_offers_to_start_again() {
+    for (is_victory, title) in [
+        (true, ("ПОБЕДА", TextStyle::Victory)),
+        (false, ("ПОРАЖЕНИЕ", TextStyle::Defeat)),
+    ] {
+        let screen = screen(&result(is_victory), WIDE, &measure);
+        let texts = texts(&screen);
+
+        assert!(texts.contains(&title));
+        assert!(texts.contains(&("Спасено 34% жителей: 1020 из 3000", TextStyle::Body)));
+        assert!(style_of(&screen, HudButton::Restart).is_some());
+    }
+}
+
+#[test]
+fn the_tip_stays_inside_the_window() {
+    for point in [NSPoint::new(10.0, 10.0), NSPoint::new(1435.0, 870.0)] {
+        let screen = tip(point, "Гарнизон, 11 бойцов, $165", WIDE, &measure);
+        let Some(Item::Box { frame, .. }) = screen.items.first() else {
+            panic!("the tip has no plate");
+        };
+
+        assert!(frame.origin.x >= 0.0 && frame.origin.x + frame.size.width <= WIDE.width);
+        assert!(frame.origin.y >= 0.0 && frame.origin.y + frame.size.height <= WIDE.height);
+        assert!(!overlap(*frame, rect(point.x, point.y, 1.0, 1.0)));
+    }
+}

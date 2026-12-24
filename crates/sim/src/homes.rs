@@ -2,6 +2,7 @@
 
 use glam::Vec2;
 
+use crate::arena::Arena;
 use crate::city::{Building, CityMap};
 use crate::random::Random;
 
@@ -12,14 +13,16 @@ const DOORSTEP: std::ops::Range<f32> = 1.5..12.0;
 
 pub struct Homes<'a> {
     buildings: &'a [Building],
-    /// Sums of the volumes of all buildings up to this one.
+    /// Sums of the volumes of all buildings up to this one. Those outside the arena add nothing.
     volumes: Vec<f32>,
 }
 
 impl<'a> Homes<'a> {
-    pub fn new(city: &'a CityMap) -> Self {
+    pub fn new(city: &'a CityMap, arena: Arena) -> Self {
         let volumes = city.buildings.iter().scan(0.0, |sum, building| {
-            *sum += (building.footprint.surface() * building.height).min(LARGEST_HOME);
+            if arena.contains(building.footprint.middle()) {
+                *sum += (building.footprint.surface() * building.height).min(LARGEST_HOME);
+            }
             Some(*sum)
         });
         Self {
@@ -58,7 +61,7 @@ mod tests {
             buildings: vec![house(-50.0, 10.0), house(50.0, 30.0)],
             ..empty_city(200.0)
         };
-        let homes = Homes::new(&city);
+        let homes = Homes::new(&city, Arena::everywhere());
         let mut random = Random::new(1);
         let doorsteps: Vec<Vec2> = (0..4000)
             .filter_map(|_| homes.random_doorstep(&mut random))
@@ -77,6 +80,9 @@ mod tests {
     fn nobody_starts_in_a_city_without_houses() {
         let city = empty_city(100.0);
 
-        assert_eq!(Homes::new(&city).random_doorstep(&mut Random::new(1)), None);
+        assert_eq!(
+            Homes::new(&city, Arena::everywhere()).random_doorstep(&mut Random::new(1)),
+            None
+        );
     }
 }

@@ -68,6 +68,14 @@ impl WorldClock {
         self.is_paused = false;
     }
 
+    /// A new clock at the same speed, running.
+    pub fn restarted(&self) -> Self {
+        Self {
+            speed: self.speed,
+            ..Self::default()
+        }
+    }
+
     /// `None` during a pause.
     pub fn speed(&self) -> Option<Speed> {
         (!self.is_paused).then_some(self.speed)

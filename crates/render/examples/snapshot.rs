@@ -6,12 +6,16 @@
 //! The outbreak starts after ten seconds.
 
 use std::error::Error;
+use std::sync::Arc;
 use std::{env, fs};
 
 use glam::Vec2;
 use render::{Camera, Dot, DotLook, PixelSize, Renderer, Snapshot};
+use sim::arena::Arena;
 use sim::city::CityMap;
 use sim::crowd::Crowd;
+use sim::defences::Defences;
+use sim::ground::Ground;
 use sim::person::Health;
 
 const SIZE: PixelSize = PixelSize {
@@ -19,21 +23,28 @@ const SIZE: PixelSize = PixelSize {
     height: 1600,
 };
 
+const SEED: u64 = 1;
+
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let [map, output, people, steps, view @ ..] = arguments.as_slice() else {
         return Err("expected a map file, an output file, a number of people and steps".into());
     };
-    let city: CityMap = ron::from_str(&fs::read_to_string(map)?)?;
+    let city: Arc<CityMap> = Arc::new(ron::from_str(&fs::read_to_string(map)?)?);
     let camera = camera(&city, view)?;
-    let mut crowd = Crowd::new(&city, people.parse()?, 1);
+    let ground = Arc::new(Ground::new(city.clone(), Arena::everywhere()));
+    let residents = ground.settle(people.parse()?, SEED);
+    let mut crowd = Crowd::new(ground, &residents, &Defences::default(), SEED);
     for _ in 0..steps.parse()? {
         crowd.step();
     }
     let dots: Vec<Dot> = crowd
         .people()
         .iter()
-        .map(|person| Dot::new(person.position, person.position, look(person.health)))
+        .filter_map(|person| {
+            let look = look(person.health)?;
+            Some(Dot::new(person.position, person.position, look))
+        })
         .collect();
     let mut renderer = Renderer::new(&city)?;
     renderer.set_dots(&dots)?;
@@ -42,11 +53,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn look(health: Health) -> DotLook {
+/// The dead are not drawn.
+fn look(health: Health) -> Option<DotLook> {
     match health {
-        Health::Healthy => DotLook::Healthy,
-        Health::Bitten => DotLook::Bitten,
-        Health::Zombie => DotLook::Zombie,
+        Health::Healthy => Some(DotLook::Healthy),
+        Health::Bitten => Some(DotLook::Bitten),
+        Health::Zombie => Some(DotLook::Zombie),
+        Health::Dead => None,
     }
 }
 

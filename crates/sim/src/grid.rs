@@ -29,6 +29,11 @@ impl Grid {
         }
     }
 
+    /// Columns and rows.
+    pub fn size(&self) -> IVec2 {
+        IVec2::new(self.columns, self.rows)
+    }
+
     pub fn cell_count(&self) -> usize {
         (self.columns * self.rows) as usize
     }
@@ -111,11 +116,11 @@ impl Grid {
         }
     }
 
-    fn column_and_row(&self, point: Vec2) -> IVec2 {
+    pub fn column_and_row(&self, point: Vec2) -> IVec2 {
         ((point - self.south_west) / CELL).floor().as_ivec2()
     }
 
-    fn center_of(&self, position: IVec2) -> Vec2 {
+    pub fn center_of(&self, position: IVec2) -> Vec2 {
         self.south_west + (position.as_vec2() + 0.5) * CELL
     }
 
@@ -133,7 +138,7 @@ impl Grid {
         is_inside.then(|| self.index_inside(position))
     }
 
-    fn index_inside(&self, position: IVec2) -> usize {
+    pub fn index_inside(&self, position: IVec2) -> usize {
         (position.y * self.columns + position.x) as usize
     }
 }

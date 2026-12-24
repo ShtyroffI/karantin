@@ -30,21 +30,41 @@ impl fmt::Display for Status {
             healthy,
             bitten,
             zombies,
+            ..
         } = self.census;
         let speed = self.speed.map_or("пауза".to_string(), |speed| {
             format!("скорость x{}", speed.factor())
         });
         write!(
             formatter,
-            "{speed}\nздоровых: {healthy}\nукушенных: {bitten}\nзомби: {zombies}\n{} кадров/с",
-            self.frame_rate
+            "{speed}\nздоровых: {healthy}\nукушенных: {bitten}\nзомби: {zombies}\n{}",
+            Corner::FrameRate(self.frame_rate)
         )
+    }
+}
+
+/// The text in the top left corner.
+#[derive(Clone, Copy, PartialEq)]
+enum Corner {
+    /// The free mode shows everything on a plate.
+    Status(Status),
+    /// The defence shows only the frame rate, in small grey text.
+    FrameRate(u32),
+}
+
+impl fmt::Display for Corner {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Status(status) => status.fmt(formatter),
+            Self::FrameRate(rate) => write!(formatter, "{rate} кадров/с"),
+        }
     }
 }
 
 pub struct Overlay {
     status: Retained<NSTextField>,
-    shown: Option<Status>,
+    frame_rate: Retained<NSTextField>,
+    shown: Option<Corner>,
     info_button: Retained<NSButton>,
     info: Retained<NSVisualEffectView>,
     panels: [Retained<NSVisualEffectView>; 3],
@@ -59,6 +79,15 @@ impl Overlay {
         let info_button = toggle_button("info.circle", "Информация", thread)?;
         let info_button_panel = panel(&info_button, thread);
         info.setHidden(true);
+        // The opened information lies over everything added to the window later.
+        info.setWantsLayer(true);
+        if let Some(layer) = info.layer() {
+            layer.setZPosition(1.0);
+        }
+        let frame_rate = small_grey_text(thread);
+        frame_rate.setHidden(true);
+        frame_rate.setTranslatesAutoresizingMaskIntoConstraints(false);
+        window_view.addSubview(&frame_rate);
 
         let views = [&status_panel, &info, &info_button_panel];
         for view in views {
@@ -66,6 +95,12 @@ impl Overlay {
             window_view.addSubview(view);
         }
         activate(&[
+            frame_rate
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&window_view.topAnchor(), PADDING),
+            frame_rate
+                .leadingAnchor()
+                .constraintEqualToAnchor_constant(&window_view.leadingAnchor(), MARGIN),
             status_panel
                 .topAnchor()
                 .constraintEqualToAnchor_constant(&window_view.topAnchor(), MARGIN),
@@ -85,6 +120,7 @@ impl Overlay {
         ]);
         Some(Self {
             status,
+            frame_rate,
             shown: None,
             info_button,
             panels: [status_panel, info_button_panel, info.clone()],
@@ -93,10 +129,28 @@ impl Overlay {
     }
 
     pub fn show_status(&mut self, status: Status) {
-        if self.shown.replace(status) != Some(status) {
-            let label = NSString::from_str(&status.to_string());
-            self.status.setStringValue(&label);
+        self.show_corner(Corner::Status(status));
+    }
+
+    /// Takes the place of the status.
+    pub fn show_frame_rate(&mut self, frame_rate: u32) {
+        self.show_corner(Corner::FrameRate(frame_rate));
+    }
+
+    fn show_corner(&mut self, corner: Corner) {
+        if self.shown.replace(corner) == Some(corner) {
+            return;
         }
+        let is_status = matches!(corner, Corner::Status(_));
+        let label = if is_status {
+            &self.status
+        } else {
+            &self.frame_rate
+        };
+        label.setStringValue(&NSString::from_str(&corner.to_string()));
+        self.frame_rate.setHidden(is_status);
+        let [status_panel, ..] = &self.panels;
+        status_panel.setHidden(!is_status);
     }
 
     /// Tells whether a point of the window, in macOS units from the top left, is under a panel.
@@ -123,6 +177,15 @@ fn text(content: &str, thread: MainThreadMarker) -> Retained<NSTextField> {
         FONT_SIZE, weight,
     )));
     label.setTextColor(Some(&NSColor::labelColor()));
+    label
+}
+
+fn small_grey_text(thread: MainThreadMarker) -> Retained<NSTextField> {
+    let label = text("", thread);
+    label.setFont(Some(&NSFont::systemFontOfSize(
+        NSFont::smallSystemFontSize(),
+    )));
+    label.setTextColor(Some(&NSColor::secondaryLabelColor()));
     label
 }
 
@@ -193,6 +256,7 @@ mod tests {
                 healthy: 3,
                 bitten: 2,
                 zombies: 1,
+                dead: 4,
             },
             speed: Some(Speed::Quadruple),
         };
@@ -206,5 +270,10 @@ mod tests {
             "скорость x4\nздоровых: 3\nукушенных: 2\nзомби: 1\n60 кадров/с"
         );
         assert!(paused.to_string().starts_with("пауза\n"));
+    }
+
+    #[test]
+    fn the_defence_shows_only_the_frame_rate() {
+        assert_eq!(Corner::FrameRate(60).to_string(), "60 кадров/с");
     }
 }

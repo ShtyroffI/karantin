@@ -1,0 +1,11 @@
+[package]
+name = "game"
+description = "Rules for the player: money, what may be built where, and who wins."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+sim.workspace = true
+glam.workspace = true

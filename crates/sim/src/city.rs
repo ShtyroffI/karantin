@@ -99,6 +99,11 @@ impl Area {
         std::iter::once(self.outline.as_slice()).chain(self.holes.iter().map(Vec::as_slice))
     }
 
+    /// The average of the corners.
+    pub fn middle(&self) -> Vec2 {
+        self.outline.iter().sum::<Vec2>() / self.outline.len() as f32
+    }
+
     /// Surface in square metres, without the holes.
     pub fn surface(&self) -> f32 {
         self.rings().map(signed_surface).sum()

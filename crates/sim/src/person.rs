@@ -2,12 +2,15 @@
 
 use glam::{Vec2, Vec3};
 
+use crate::walk_map::Walker;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Health {
     Healthy,
     /// Still runs from zombies, but soon becomes one.
     Bitten,
     Zombie,
+    Dead,
 }
 
 pub struct Person {
@@ -38,12 +41,22 @@ pub(crate) enum Goal {
     None,
     Near(usize),
     Far(usize),
-    Call,
+    /// Any safe zone.
+    Zone,
+    /// A place inside a safe zone.
+    Room(usize),
 }
 
 impl Person {
     pub(crate) fn ground(&self) -> Vec2 {
         self.position.truncate()
+    }
+
+    pub(crate) fn walker(&self) -> Walker {
+        match self.health {
+            Health::Healthy => Walker::Healthy,
+            Health::Bitten | Health::Zombie | Health::Dead => Walker::Infected,
+        }
     }
 
     pub(crate) fn bite(&mut self, turns_in: u32) {

@@ -4,29 +4,36 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 
 use glam::{Vec3, Vec4};
-use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
 
 use crate::camera::Camera;
 use crate::color;
 use crate::error::RenderError;
+use crate::list::LoadedList;
 use crate::pipeline::{Layer, Layers};
-use crate::renderer::{Encoder, buffer};
+use crate::renderer::Encoder;
 
 /// Width of a person in metres.
 const PERSON_WIDTH: f32 = 1.0;
 /// Smallest diameters in points, so that people never get too small to see.
-const SMALLEST_NEAR: f32 = 4.0;
+const SMALLEST_NEAR: f32 = 2.5;
 const SMALLEST_FAR: f32 = 2.0;
 /// Metres from the camera up to which the smallest diameter is `SMALLEST_NEAR`.
-const SHRINK_DISTANCE: f32 = 1500.0;
+const SHRINK_DISTANCE: f32 = 2500.0;
 /// Metres added to the depth shift, so that houses beside a street do not cut a dot.
 const DEPTH_MARGIN: f32 = 2.0;
-/// How many dot diameters the glow of a zombie is wide.
+/// The glow of a zombie grows from this distance of the camera in metres...
+const GLOW_GROWS_FROM: f32 = 500.0;
+/// ...and is largest this many metres farther.
+const GLOW_GROWS_OVER: f32 = 2000.0;
+/// How many dot diameters the glow of a zombie is wide near, and how much wider it is far.
 const GLOW_WIDTH: f32 = 3.0;
-/// Part of the way to the cloud colour that one zombie takes the ground under its middle.
+const GLOW_WIDTH_GROWTH: f32 = 1.5;
+/// Part of the way to the cloud colour that one zombie takes the ground under its middle,
+/// near, and how much more it takes far.
 const GLOW_STRENGTH: f32 = 0.45;
+const GLOW_STRENGTH_GROWTH: f32 = 0.25;
 
 const DOTS: usize = 0;
 const STYLE: usize = 2;
@@ -84,6 +91,7 @@ struct DotStyle {
 
 impl DotStyle {
     fn new(camera: &Camera, view: DotView) -> Self {
+        let far = ((camera.distance() - GLOW_GROWS_FROM) / GLOW_GROWS_OVER).clamp(0.0, 1.0);
         Self {
             eye: camera.eye().extend(1.0),
             colors: [color::PERSON, color::BITTEN, color::ZOMBIE].map(|color| color.extend(1.0)),
@@ -95,8 +103,8 @@ impl DotStyle {
             far_pixels: SMALLEST_FAR * view.pixels_per_point,
             shrink_distance: SHRINK_DISTANCE,
             depth_margin: DEPTH_MARGIN,
-            glow_width: GLOW_WIDTH,
-            glow_strength: GLOW_STRENGTH,
+            glow_width: GLOW_WIDTH + GLOW_WIDTH_GROWTH * far,
+            glow_strength: GLOW_STRENGTH + GLOW_STRENGTH_GROWTH * far,
         }
     }
 }
@@ -114,13 +122,12 @@ pub struct DotView {
 /// Dots in video memory.
 #[derive(Default)]
 pub struct LoadedDots {
-    everyone: DotBuffer,
+    everyone: LoadedList<Dot>,
     /// A copy of the glowing dots, so that the others cost nothing in the glow pass.
-    zombies: DotBuffer,
+    zombies: LoadedList<Dot>,
 }
 
 impl LoadedDots {
-    /// Always makes new buffers: a frame that is still being drawn keeps the old ones.
     pub fn new(device: &ProtocolObject<dyn MTLDevice>, dots: &[Dot]) -> Result<Self, RenderError> {
         let zombies: Vec<Dot> = dots
             .iter()
@@ -128,8 +135,8 @@ impl LoadedDots {
             .filter(|dot| dot.look == DotLook::Zombie)
             .collect();
         Ok(Self {
-            everyone: DotBuffer::new(device, dots)?,
-            zombies: DotBuffer::new(device, &zombies)?,
+            everyone: LoadedList::new(device, dots, "people")?,
+            zombies: LoadedList::new(device, &zombies, "people")?,
         })
     }
 
@@ -137,110 +144,47 @@ impl LoadedDots {
     pub fn draw(&self, encoder: &Encoder, layers: &Layers, camera: &Camera, view: DotView) {
         let style = DotStyle::new(camera, view);
         // All glows come first, so that they lie under every dot.
-        self.zombies.draw(encoder, &layers.glow, &style);
-        self.everyone.draw(encoder, &layers.dots, &style);
+        draw_points(encoder, &self.zombies, &layers.glow, &style);
+        draw_points(encoder, &self.everyone, &layers.dots, &style);
     }
 }
 
-/// A list of dots in video memory. No dots are not stored and not drawn.
-#[derive(Default)]
-struct DotBuffer(Option<FilledBuffer>);
-
-struct FilledBuffer {
-    dots: Retained<ProtocolObject<dyn MTLBuffer>>,
-    count: usize,
-}
-
-impl DotBuffer {
-    fn new(device: &ProtocolObject<dyn MTLDevice>, dots: &[Dot]) -> Result<Self, RenderError> {
-        if dots.is_empty() {
-            return Ok(Self(None));
-        }
-        Ok(Self(Some(FilledBuffer {
-            dots: buffer(device, dots, "people")?,
-            count: dots.len(),
-        })))
-    }
-
-    fn draw(&self, encoder: &Encoder, layer: &Layer, style: &DotStyle) {
-        let Some(filled) = &self.0 else {
-            return;
-        };
-        encoder.setRenderPipelineState(&layer.pipeline);
-        encoder.setDepthStencilState(Some(&layer.depth));
-        encoder.setCullMode(layer.cull);
-        // SAFETY: Metal copies the style during the call, its layout matches the shader,
-        // and the buffer holds `count` dots.
-        unsafe {
-            encoder.setVertexBytes_length_atIndex(
-                NonNull::from(style).cast::<c_void>(),
-                size_of::<DotStyle>(),
-                STYLE,
-            );
-            encoder.setFragmentBytes_length_atIndex(
-                NonNull::from(style).cast::<c_void>(),
-                size_of::<DotStyle>(),
-                STYLE,
-            );
-            encoder.setVertexBuffer_offset_atIndex(Some(&filled.dots), 0, DOTS);
-            encoder.drawPrimitives_vertexStart_vertexCount(
-                MTLPrimitiveType::Point,
-                0,
-                filled.count,
-            );
-        }
+fn draw_points(encoder: &Encoder, list: &LoadedList<Dot>, layer: &Layer, style: &DotStyle) {
+    let Some(filled) = list.filled() else {
+        return;
+    };
+    layer.apply(encoder);
+    // SAFETY: Metal copies the style during the call, its layout matches the shader,
+    // and the buffer holds `count` dots.
+    unsafe {
+        encoder.setVertexBytes_length_atIndex(
+            NonNull::from(style).cast::<c_void>(),
+            size_of::<DotStyle>(),
+            STYLE,
+        );
+        encoder.setFragmentBytes_length_atIndex(
+            NonNull::from(style).cast::<c_void>(),
+            size_of::<DotStyle>(),
+            STYLE,
+        );
+        encoder.setVertexBuffer_offset_atIndex(Some(&filled.buffer), 0, DOTS);
+        encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Point, 0, filled.count);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::renderer::{Renderer, SNAPSHOT_PIXELS_PER_POINT, Snapshot};
+    use crate::renderer::{SNAPSHOT_PIXELS_PER_POINT, Snapshot};
     use crate::targets::PixelSize;
-    use glam::Vec2;
-    use sim::city::{Area, Building, CityMap};
+    use crate::test_scene::*;
+    use sim::city::Building;
 
-    const SIDE: usize = 200;
-    const SIZE: PixelSize = PixelSize {
-        width: SIDE,
-        height: SIDE,
-    };
     /// Tall enough for a metre to be wider than the smallest dot.
     const TALL: PixelSize = PixelSize {
         width: SIDE,
         height: 1600,
     };
-    const MIDDLE: usize = SIDE / 2;
-
-    fn city(buildings: Vec<Building>) -> CityMap {
-        CityMap {
-            name: "Test".into(),
-            size: Vec2::splat(20_000.0),
-            buildings,
-            walls: vec![],
-            roads: vec![],
-            water: vec![],
-            greenery: vec![],
-        }
-    }
-
-    /// A wide house just south of the middle of the map, between it and a tilted camera.
-    fn house() -> Building {
-        let corners = [(-20.0, -20.0), (20.0, -20.0), (20.0, -5.0), (-20.0, -5.0)];
-        let outline = corners.map(|(x, y)| Vec2::new(x, y)).to_vec();
-        Building {
-            footprint: Area::new(outline, vec![]).unwrap(),
-            height: 40.0,
-        }
-    }
-
-    fn camera(distance: f32, tilt: f32) -> Camera {
-        let mut camera = Camera::new(Vec2::splat(20_000.0));
-        camera.zoom(distance / camera.distance());
-        camera.lean(f32::NEG_INFINITY);
-        camera.lean(tilt);
-        camera
-    }
 
     fn standing(place: Vec3) -> Dot {
         looking(DotLook::Healthy, place)
@@ -248,13 +192,6 @@ mod tests {
 
     fn looking(look: DotLook, place: Vec3) -> Dot {
         Dot::new(place, place, look)
-    }
-
-    /// Red, green and blue of a pixel.
-    fn color_at(picture: &Snapshot, column: usize, row: usize) -> [u8; 3] {
-        let start = (row * picture.size.width + column) * 4;
-        let [blue, green, red] = [0, 1, 2].map(|channel| picture.pixels[start + channel]);
-        [red, green, blue]
     }
 
     fn picture(buildings: Vec<Building>, dots: &[Dot], camera: &Camera, progress: f32) -> Snapshot {
@@ -268,7 +205,7 @@ mod tests {
         camera: &Camera,
         progress: f32,
     ) -> Snapshot {
-        let mut renderer = Renderer::new(&city(buildings)).unwrap();
+        let mut renderer = renderer(buildings);
         renderer.set_dots(dots).unwrap();
         renderer.snapshot(size, camera, progress).unwrap()
     }
@@ -353,6 +290,39 @@ mod tests {
             width.abs_diff(two_points) <= 1,
             "{width} is not {two_points}"
         );
+    }
+
+    #[test]
+    fn a_dot_keeps_two_and_a_half_points_until_the_camera_is_very_far() {
+        let dot = [standing(Vec3::ZERO)];
+        let width = |distance| {
+            let picture = picture(vec![], &dot, &camera(distance, 0.0), 0.0);
+            // A pixel on the edge of the dot is not bright, so count every changed one.
+            (0..SIDE)
+                .filter(|&column| color_at(&picture, column, MIDDLE)[0] > 90)
+                .count()
+        };
+
+        let smallest = (SMALLEST_NEAR * SNAPSHOT_PIXELS_PER_POINT) as usize;
+        assert!(width(600.0).abs_diff(smallest) <= 1);
+        assert_eq!(width(600.0), width(2400.0));
+    }
+
+    #[test]
+    fn a_far_zombie_glows_wider_than_a_near_one() {
+        let zombie = [looking(DotLook::Zombie, Vec3::ZERO)];
+        let lit = |distance| {
+            let camera = camera(distance, 0.0);
+            let empty = picture(vec![], &[], &camera, 0.0);
+            let picture = picture(vec![], &zombie, &camera, 0.0);
+            (0..SIDE)
+                .filter(|&column| {
+                    color_at(&picture, column, MIDDLE) != color_at(&empty, column, MIDDLE)
+                })
+                .count()
+        };
+
+        assert!(lit(2400.0) > lit(400.0) + 3);
     }
 
     #[test]

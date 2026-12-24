@@ -8,6 +8,7 @@ pub enum RenderError {
     OutOfVideoMemory(&'static str),
     MissingShader(&'static str),
     Metal(String),
+    WrongGroundMarks,
 }
 
 impl fmt::Display for RenderError {
@@ -18,6 +19,7 @@ impl fmt::Display for RenderError {
             Self::OutOfVideoMemory(what) => write!(formatter, "no video memory for {what}"),
             Self::MissingShader(name) => write!(formatter, "shader {name} is missing"),
             Self::Metal(message) => write!(formatter, "Metal error: {message}"),
+            Self::WrongGroundMarks => write!(formatter, "ground marks do not fill their grid"),
         }
     }
 }

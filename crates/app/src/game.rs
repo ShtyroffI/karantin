@@ -1,70 +1,54 @@
 //! Reacts to window events and keeps the picture moving.
 
 use std::error::Error;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sim::city::CityMap;
-use sim::crowd::{Census, Crowd, STEPS_PER_SECOND};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::PhysicalKey;
 use winit::window::WindowId;
 
 use crate::controls::Controls;
-use crate::frames::{FrameCounter, Measurement};
+use crate::frames::Pace;
 use crate::game_window::GameWindow;
-use crate::overlay::Status;
-use crate::world::World;
-use crate::world_clock::{Speed, WorldClock};
+use crate::play::{Frame, Play};
+use crate::pointer::ClickDetector;
 
 /// One notch of a mouse wheel in trackpad units.
 const WHEEL_NOTCH: f32 = 30.0;
 /// After a pause the camera must not jump and the world must not catch up.
 const LONGEST_FRAME: Duration = Duration::from_millis(100);
-/// The first frames include loading and do not show the real speed.
-const WARM_UP: Duration = Duration::from_secs(1);
 /// Radians per second.
 const MEASURED_TURN_SPEED: f32 = 0.5;
 
 pub struct Game {
-    city: CityMap,
-    world: World,
-    census: Census,
-    frame_rate: u32,
-    clock: WorldClock,
+    city: Arc<CityMap>,
+    play: Box<dyn Play>,
     window: Option<GameWindow>,
     controls: Controls,
-    cursor: PhysicalPosition<f64>,
+    clicks: ClickDetector,
+    cursor: Option<PhysicalPosition<f64>>,
     is_hidden: bool,
-    counter: FrameCounter,
-    previous_frame: Instant,
-    started: Instant,
-    measurement: Option<(Duration, Measurement)>,
+    pace: Pace,
     failure: Option<Box<dyn Error>>,
 }
 
 impl Game {
     /// With `measure_for` the game turns the camera by itself, prints its speed and quits.
-    pub fn new(city: CityMap, crowd: Crowd, speed: Speed, measure_for: Option<Duration>) -> Self {
-        let now = Instant::now();
-        let mut clock = WorldClock::default();
-        clock.set_speed(speed);
+    pub fn new(city: Arc<CityMap>, play: Box<dyn Play>, measure_for: Option<Duration>) -> Self {
         Self {
             city,
-            census: crowd.census(),
-            world: World::start(crowd),
-            frame_rate: 0,
-            clock,
+            play,
             window: None,
             controls: Controls::default(),
-            cursor: PhysicalPosition::default(),
+            clicks: ClickDetector::default(),
+            cursor: None,
             is_hidden: false,
-            counter: FrameCounter::new(now),
-            previous_frame: now,
-            started: now,
-            measurement: measure_for.map(|duration| (duration, Measurement::default())),
+            pace: Pace::new(measure_for, Instant::now()),
             failure: None,
         }
     }
@@ -78,108 +62,91 @@ impl Game {
         event_loop.exit();
     }
 
-    fn frame(&mut self, event_loop: &ActiveEventLoop) {
-        let now = Instant::now();
-        let elapsed = now.duration_since(self.previous_frame);
-        self.previous_frame = now;
-        if let Err(error) = self.advance_world(elapsed.min(LONGEST_FRAME)) {
-            self.stop_with(event_loop, error);
-            return;
-        }
-        let Some(window) = &mut self.window else {
-            return;
-        };
-
-        self.controls
-            .advance(elapsed.min(LONGEST_FRAME), &mut window.camera);
-        window.overlay.update();
-        if let Some(rate) = self.counter.frame(now) {
-            self.frame_rate = rate;
-        }
-        window.overlay.show_status(Status {
-            frame_rate: self.frame_rate,
-            census: self.census,
-            speed: self.clock.speed(),
-        });
-        // Asked before drawing, because the frame sent now is not finished yet.
-        let video_chip = window.renderer().last_frame_time();
-        if let Err(error) = window.draw(self.clock.progress()) {
-            self.stop_with(event_loop, error);
-            return;
-        }
-        // Nobody sees a hidden window, so it must not load the computer.
-        if !self.is_hidden || self.measurement.is_some() {
-            window.request_frame();
-        }
-        self.measure(event_loop, elapsed, video_chip);
+    fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
+        let mut window = GameWindow::open(event_loop, &self.city, self.play.help())?;
+        self.play.open(&mut window)?;
+        window.request_frame();
+        self.window = Some(window);
+        self.pace.restart(Instant::now());
+        Ok(())
     }
 
-    /// Shows the next moment of the city if its time has come and it is ready.
-    fn advance_world(&mut self, elapsed: Duration) -> Result<(), Box<dyn Error>> {
-        self.clock.advance(elapsed);
-        if !self.clock.is_moment_over() {
-            return Ok(());
-        }
-        let Some(moment) = self.world.next_moment(self.clock.steps_per_moment())? else {
+    fn frame(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
+        let elapsed = self.pace.frame(Instant::now());
+        let Some(window) = &mut self.window else {
             return Ok(());
         };
-        self.clock.start_moment();
-        self.census = moment.census;
-        if let Some((_, measurement)) = &mut self.measurement
-            && self.started.elapsed() > WARM_UP
-        {
-            measurement.add_world_steps(moment.step_times);
+        let limited = elapsed.min(LONGEST_FRAME);
+        self.controls.advance(limited, &mut window.camera);
+        window.overlay.update();
+        let frame = Frame {
+            elapsed: limited,
+            frame_rate: self.pace.frame_rate,
+            cursor: self.cursor,
+        };
+        let step_times = self.play.advance(frame, window)?;
+        // Asked before drawing, because the frame sent now is not finished yet.
+        let video_chip = window.renderer().last_frame_time();
+        window.draw(self.play.progress())?;
+        // Nobody sees a hidden window, so it must not load the computer.
+        if !self.is_hidden || self.pace.is_measuring() {
+            window.request_frame();
         }
-        if let Some(window) = &mut self.window {
-            window.show_people(&moment.dots)?;
+        if self.pace.is_measuring() {
+            window
+                .camera
+                .turn(elapsed.as_secs_f32() * MEASURED_TURN_SPEED);
+        }
+        if self.pace.is_measuring() && self.play.has_ended() {
+            return Err(
+                "the battle ended before the measurement was over: nothing to report".into(),
+            );
+        }
+        let rate = self.play.steps_per_second();
+        let census = self.play.battle_census();
+        let report = self
+            .pace
+            .measure(elapsed, video_chip, step_times, rate, census);
+        if let Some(report) = report {
+            println!("{report}");
+            event_loop.exit();
         }
         Ok(())
     }
 
-    /// Keys that change the city and not the camera.
-    fn control_time(&mut self, key: KeyCode) {
-        match key {
-            KeyCode::Space => self.clock.toggle_pause(),
-            KeyCode::Digit1 => self.clock.set_speed(Speed::Normal),
-            KeyCode::Digit2 => self.clock.set_speed(Speed::Double),
-            KeyCode::Digit3 => self.clock.set_speed(Speed::Quadruple),
-            _ => {}
+    /// The panel takes the click at once. On the city it waits for the release, because the
+    /// button also drags the map.
+    fn left_button(&mut self, is_pressed: bool) {
+        let (Some(window), Some(cursor)) = (&self.window, self.cursor) else {
+            return;
+        };
+        if !is_pressed {
+            self.controls.mouse_button(false);
+            if self.clicks.release() {
+                self.play.click(window, cursor);
+            }
+        } else if let Some(button) = window.hud.button_at(window.ns_point(cursor)) {
+            self.play.button(button);
+        } else if !window.is_over_text(cursor) {
+            self.clicks.press(window.points(cursor));
         }
     }
 
-    fn call_people(&mut self) {
-        let Some(window) = &self.window else {
+    fn cursor_moved(&mut self, position: PhysicalPosition<f64>) {
+        self.cursor = Some(position);
+        let Some(window) = &mut self.window else {
             return;
         };
-        let point = window.camera.ground_at(window.cursor(self.cursor));
-        if let Some(point) = point.filter(|_| !window.is_over_text(self.cursor)) {
-            self.world.call(point);
+        if self.clicks.moved(window.points(position)) {
+            self.controls.mouse_button(true);
         }
+        self.controls
+            .cursor_moved(window.cursor(position), &mut window.camera);
     }
 
-    fn measure(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        elapsed: Duration,
-        video_chip: Option<Duration>,
-    ) {
-        let (Some((duration, measurement)), Some(window)) =
-            (&mut self.measurement, &mut self.window)
-        else {
-            return;
-        };
-        window
-            .camera
-            .turn(elapsed.as_secs_f32() * MEASURED_TURN_SPEED);
-        let running = self.started.elapsed();
-        if running > WARM_UP {
-            measurement.add(elapsed, video_chip);
-        }
-        if running > WARM_UP + *duration {
-            let steps_per_second = STEPS_PER_SECOND * self.clock.steps_per_moment();
-            println!("{}", std::mem::take(measurement).report(steps_per_second));
-            self.measurement = None;
-            event_loop.exit();
+    fn right_button(&mut self) {
+        if let (Some(window), Some(cursor)) = (&self.window, self.cursor) {
+            self.play.right_click(window, cursor);
         }
     }
 }
@@ -189,31 +156,25 @@ impl ApplicationHandler for Game {
         if self.window.is_some() {
             return;
         }
-        match GameWindow::open(event_loop, &self.city) {
-            Ok(window) => {
-                window.request_frame();
-                self.window = Some(window);
-                self.previous_frame = Instant::now();
-                self.started = self.previous_frame;
-            }
-            Err(error) => self.stop_with(event_loop, error),
+        if let Err(error) = self.open(event_loop) {
+            self.stop_with(event_loop, error);
         }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        let Some(window) = &mut self.window else {
-            return;
-        };
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => window.resize(size),
-            WindowEvent::RedrawRequested => self.frame(event_loop),
+            WindowEvent::RedrawRequested => {
+                if let Err(error) = self.frame(event_loop) {
+                    self.stop_with(event_loop, error);
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
                     let is_pressed = event.state == ElementState::Pressed;
                     self.controls.key(key, is_pressed);
                     if is_pressed && !event.repeat {
-                        self.control_time(key);
+                        self.play.key(key);
                     }
                 }
             }
@@ -221,21 +182,32 @@ impl ApplicationHandler for Game {
                 state,
                 button: MouseButton::Left,
                 ..
-            } => {
-                let is_pressed = state == ElementState::Pressed;
-                self.controls
-                    .mouse_button(is_pressed && !window.is_over_text(self.cursor));
-            }
+            } => self.left_button(state == ElementState::Pressed),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } => self.call_people(),
-            WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = position;
-                self.controls
-                    .cursor_moved(window.cursor(position), &mut window.camera);
+            } => self.right_button(),
+            WindowEvent::CursorMoved { position, .. } => self.cursor_moved(position),
+            WindowEvent::CursorLeft { .. } => self.cursor = None,
+            // An inactive window does not hear about released keys.
+            WindowEvent::Focused(false) => {
+                self.controls.release_all();
+                self.clicks.release();
             }
+            _ => self.window_changed(event),
+        }
+    }
+}
+
+impl Game {
+    /// Events that only change the window and the camera.
+    fn window_changed(&mut self, event: WindowEvent) {
+        let Some(window) = &mut self.window else {
+            return;
+        };
+        match event {
+            WindowEvent::Resized(size) => window.resize(size),
             WindowEvent::MouseWheel { delta, .. } => {
                 let amount = match delta {
                     MouseScrollDelta::LineDelta(_, lines) => lines * WHEEL_NOTCH,
@@ -246,12 +218,10 @@ impl ApplicationHandler for Game {
             WindowEvent::PinchGesture { delta, .. } => {
                 self.controls.pinch(delta as f32, &mut window.camera);
             }
-            // An inactive window does not hear about released keys.
-            WindowEvent::Focused(false) => self.controls.release_all(),
             WindowEvent::Occluded(is_hidden) => {
                 self.is_hidden = is_hidden;
                 if !is_hidden {
-                    self.counter = FrameCounter::new(Instant::now());
+                    self.pace.count_anew(Instant::now());
                     window.request_frame();
                 }
             }

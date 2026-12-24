@@ -9,13 +9,13 @@ use objc2_app_kit::NSView;
 use objc2_foundation::NSPoint;
 use objc2_quartz_core::CAAutoresizingMask;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use render::{Camera, Dot, PixelSize, RenderError, Renderer, WindowSurface};
+use render::{Camera, PixelSize, RenderError, Renderer, WindowSurface};
 use sim::city::CityMap;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Theme, Window};
 
-use crate::controls;
+use crate::hud::Hud;
 use crate::overlay::Overlay;
 
 const START_SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 800.0);
@@ -26,11 +26,17 @@ pub struct GameWindow {
     renderer: Renderer,
     surface: WindowSurface,
     pub overlay: Overlay,
+    /// The panel of the defence. The free city leaves it empty.
+    pub hud: Hud,
     pub camera: Camera,
 }
 
 impl GameWindow {
-    pub fn open(event_loop: &ActiveEventLoop, city: &CityMap) -> Result<Self, Box<dyn Error>> {
+    pub fn open(
+        event_loop: &ActiveEventLoop,
+        city: &CityMap,
+        help: &str,
+    ) -> Result<Self, Box<dyn Error>> {
         let attributes = Window::default_attributes()
             .with_title(format!("Карантин {}", env!("CARGO_PKG_VERSION")))
             .with_theme(Some(Theme::Dark))
@@ -39,7 +45,7 @@ impl GameWindow {
         let window = Arc::new(event_loop.create_window(attributes)?);
         let renderer = Renderer::new(city)?;
         let surface = renderer.create_surface();
-        let overlay = attach(&window, &surface, &info_text(city))?;
+        let (overlay, hud) = attach(&window, &surface, &info_text(city, help))?;
 
         let mut game_window = Self {
             camera: Camera::new(city.size),
@@ -47,6 +53,7 @@ impl GameWindow {
             renderer,
             surface,
             overlay,
+            hud,
         };
         game_window.resize(game_window.window.inner_size());
         Ok(game_window)
@@ -68,15 +75,27 @@ impl GameWindow {
         to_camera_coordinates(position, self.surface.size())
     }
 
-    /// Tells whether the cursor is over the text or the button and not over the city.
-    pub fn is_over_text(&self, position: PhysicalPosition<f64>) -> bool {
-        let point = position.to_logical::<f64>(self.window.scale_factor());
-        self.overlay.covers(NSPoint::new(point.x, point.y))
+    /// The place of the cursor in macOS units from the top left of the window.
+    pub fn points(&self, position: PhysicalPosition<f64>) -> Vec2 {
+        let point = position.to_logical::<f32>(self.window.scale_factor());
+        Vec2::new(point.x, point.y)
     }
 
-    /// Must be called for each new moment of the city.
-    pub fn show_people(&mut self, dots: &[Dot]) -> Result<(), RenderError> {
-        self.renderer.set_dots(dots)
+    pub fn size_in_points(&self) -> Vec2 {
+        let size = self.window.inner_size();
+        self.points(PhysicalPosition::new(size.width.into(), size.height.into()))
+    }
+
+    /// Tells whether the cursor is over the text or the panel and not over the city.
+    pub fn is_over_text(&self, position: PhysicalPosition<f64>) -> bool {
+        let point = self.ns_point(position);
+        self.overlay.covers(point) || self.hud.covers(point)
+    }
+
+    /// A point of the window as macOS counts it.
+    pub fn ns_point(&self, position: PhysicalPosition<f64>) -> NSPoint {
+        let point = self.points(position);
+        NSPoint::new(point.x.into(), point.y.into())
     }
 
     /// `progress` from 0 to 1 is the passed part of the current moment.
@@ -86,6 +105,10 @@ impl GameWindow {
 
     pub fn renderer(&self) -> &Renderer {
         &self.renderer
+    }
+
+    pub fn renderer_mut(&mut self) -> &mut Renderer {
+        &mut self.renderer
     }
 
     pub fn request_frame(&self) {
@@ -102,11 +125,10 @@ fn to_camera_coordinates(position: PhysicalPosition<f64>, size: PixelSize) -> Ve
     Vec2::new(part.x * 2.0 - 1.0, 1.0 - part.y * 2.0)
 }
 
-fn info_text(city: &CityMap) -> String {
+fn info_text(city: &CityMap, help: &str) -> String {
     format!(
         "{}\n\n{}\n\nКарта: © OpenStreetMap contributors\nopenstreetmap.org/copyright",
-        city.name,
-        controls::HELP
+        city.name, help
     )
 }
 
@@ -115,7 +137,7 @@ fn attach(
     window: &Window,
     surface: &WindowSurface,
     info_text: &str,
-) -> Result<Overlay, Box<dyn Error>> {
+) -> Result<(Overlay, Hud), Box<dyn Error>> {
     let thread = MainThreadMarker::new().ok_or("the window must live on the main thread")?;
     let RawWindowHandle::AppKit(handle) = window.window_handle()?.as_raw() else {
         return Err("this is not a macOS window".into());
@@ -131,7 +153,9 @@ fn attach(
         CAAutoresizingMask::LayerWidthSizable | CAAutoresizingMask::LayerHeightSizable,
     );
     base.insertSublayer_atIndex(layer, 0);
-    Overlay::new(view, info_text, thread).ok_or_else(|| "macOS has no icon for the button".into())
+    let overlay =
+        Overlay::new(view, info_text, thread).ok_or("macOS has no icon for the button")?;
+    Ok((overlay, Hud::new(view, thread)))
 }
 
 #[cfg(test)]

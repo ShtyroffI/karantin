@@ -1,13 +1,15 @@
 //! Chooses the places people walk to: parks and large buildings all over the map.
 
+use std::iter;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use glam::Vec2;
 
+use crate::arena::Arena;
 use crate::city::{Area, CityMap};
 use crate::flow_field::{FlowField, WayFinder};
-use crate::walk_map::WalkMap;
+use crate::walk_map::{WalkMap, Walker};
 
 /// Places of one kind stand apart, so that every part of the city gets its own. In metres.
 const GAP_BETWEEN_NEAR: f32 = 170.0;
@@ -25,15 +27,6 @@ pub struct Place {
     pub way: FlowField,
 }
 
-impl Place {
-    pub fn new(map: &WalkMap, finder: &mut WayFinder, cell: usize, reach: f32) -> Self {
-        Self {
-            center: map.grid().center(cell),
-            way: finder.find(cell, reach),
-        }
-    }
-}
-
 pub struct Places {
     /// Hundreds of places for short walks, known only in their neighbourhood.
     pub near: Vec<Place>,
@@ -42,9 +35,10 @@ pub struct Places {
 }
 
 impl Places {
-    pub fn new(city: &CityMap, map: &WalkMap) -> Self {
+    pub fn new(city: &CityMap, arena: Arena, map: &WalkMap) -> Self {
+        let areas = popular_areas(city, arena);
         let choose = |gap, reach| {
-            let cells = popular_cells(city, map, gap).into_iter();
+            let cells = popular_cells(&areas, map, gap).into_iter();
             cells.map(move |cell| Destination { cell, reach })
         };
         // Far places take the longest, so they go first and do not keep the others waiting.
@@ -52,22 +46,28 @@ impl Places {
         let far_count = destinations.len();
         destinations.extend(choose(GAP_BETWEEN_NEAR, NEAR_REACH));
 
-        let mut far = find_places(map, &destinations);
+        let mut far = find_places(map, &destinations, |_| true);
         let near = far.split_off(far_count);
         Self { near, far }
     }
 }
 
-struct Destination {
-    cell: usize,
-    reach: f32,
+pub struct Destination {
+    pub cell: usize,
+    /// In metres of walking.
+    pub reach: f32,
 }
 
-/// This takes a moment, so several processor cores share the work. The order stays the same.
-fn find_places(map: &WalkMap, destinations: &[Destination]) -> Vec<Place> {
+/// Finds ways over the cells that `may_enter` allows. They avoid gates, because zombies use them
+/// too, and those who may pass a gate have a way of their own. This takes a moment, so several processor cores share the work. The order stays the same.
+pub fn find_places(
+    map: &WalkMap,
+    destinations: &[Destination],
+    may_enter: impl Fn(usize) -> bool + Sync,
+) -> Vec<Place> {
     let next_index = AtomicUsize::new(0);
     let work = || {
-        let mut finder = WayFinder::new(map);
+        let mut finder = WayFinder::new(map, Walker::Infected);
         let mut found = Vec::new();
         loop {
             let index = next_index.fetch_add(1, Ordering::Relaxed);
@@ -76,7 +76,12 @@ fn find_places(map: &WalkMap, destinations: &[Destination]) -> Vec<Place> {
             };
             found.push((
                 index,
-                Place::new(map, &mut finder, destination.cell, destination.reach),
+                Place {
+                    center: map.grid().center(destination.cell),
+                    way: finder.find_within(iter::once(destination.cell), |cell, distance| {
+                        distance <= destination.reach && may_enter(cell)
+                    }),
+                },
             ));
         }
     };
@@ -91,14 +96,21 @@ fn find_places(map: &WalkMap, destinations: &[Destination]) -> Vec<Place> {
     places.into_iter().map(|(_, place)| place).collect()
 }
 
-fn popular_cells(city: &CityMap, map: &WalkMap, smallest_gap: f32) -> Vec<usize> {
+/// Houses and parks of the arena, the largest first.
+fn popular_areas(city: &CityMap, arena: Arena) -> Vec<&Area> {
     let buildings = city.buildings.iter().map(|building| &building.footprint);
-    let mut areas: Vec<&Area> = buildings.chain(&city.greenery).collect();
+    let mut areas: Vec<&Area> = buildings
+        .chain(&city.greenery)
+        .filter(|area| arena.contains(area.middle()))
+        .collect();
     areas.sort_by(|a, b| b.surface().total_cmp(&a.surface()));
+    areas
+}
 
+fn popular_cells(areas: &[&Area], map: &WalkMap, smallest_gap: f32) -> Vec<usize> {
     let mut chosen: Vec<usize> = Vec::new();
     for area in areas {
-        let Some(cell) = map.nearest_open_cell(middle(area), ENTRANCE_REACH) else {
+        let Some(cell) = map.nearest_open_cell(area.middle(), ENTRANCE_REACH) else {
             continue;
         };
         let center = |cell: usize| map.grid().center(cell);
@@ -108,11 +120,6 @@ fn popular_cells(city: &CityMap, map: &WalkMap, smallest_gap: f32) -> Vec<usize>
         }
     }
     chosen
-}
-
-fn middle(area: &Area) -> Vec2 {
-    let outline = area.outline();
-    outline.iter().sum::<Vec2>() / outline.len() as f32
 }
 
 #[cfg(test)]
@@ -135,8 +142,8 @@ mod tests {
             greenery: vec![block(300.0, 0.0, 500.0, 200.0)],
             ..empty_city(1400.0)
         };
-        let map = WalkMap::new(&city);
-        let places = Places::new(&city, &map).near;
+        let map = WalkMap::new(&city, Arena::everywhere());
+        let places = Places::new(&city, Arena::everywhere(), &map).near;
 
         assert_eq!(
             places.len(),
@@ -155,7 +162,11 @@ mod tests {
     #[test]
     fn an_empty_city_has_no_places() {
         let city = empty_city(100.0);
-        let places = Places::new(&city, &WalkMap::new(&city));
+        let places = Places::new(
+            &city,
+            Arena::everywhere(),
+            &WalkMap::new(&city, Arena::everywhere()),
+        );
 
         assert!(places.near.is_empty() && places.far.is_empty());
     }

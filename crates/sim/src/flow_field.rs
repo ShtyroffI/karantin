@@ -8,7 +8,7 @@ use std::f32::consts::TAU;
 use glam::{IVec2, Vec2};
 
 use crate::grid::Grid;
-use crate::walk_map::WalkMap;
+use crate::walk_map::{WalkMap, Walker};
 use crate::wave::Wave;
 
 pub struct FlowField {
@@ -20,6 +20,15 @@ pub struct FlowField {
 }
 
 impl FlowField {
+    fn nowhere(grid: Grid) -> Self {
+        Self {
+            grid,
+            corner: IVec2::ZERO,
+            size: IVec2::ZERO,
+            arrows: Vec::new(),
+        }
+    }
+
     /// A unit vector. `None` at the goal and where no way to it is known.
     pub fn direction(&self, cell: usize) -> Option<Vec2> {
         self.arrows[self.index(cell)?].direction()
@@ -62,21 +71,32 @@ impl Arrow {
 /// Finds ways one after another.
 pub struct WayFinder<'a> {
     map: &'a WalkMap,
+    walker: Walker,
     wave: Wave,
 }
 
 impl<'a> WayFinder<'a> {
-    pub fn new(map: &'a WalkMap) -> Self {
+    pub fn new(map: &'a WalkMap, walker: Walker) -> Self {
         Self {
             map,
+            walker,
             wave: Wave::new(map),
         }
     }
 
-    /// Cells farther than `reach` metres of walking stay without a direction.
-    pub fn find(&mut self, goal: usize, reach: f32) -> FlowField {
+    /// Finds the ways to the nearest of the goals over the cells that `may_enter` allows.
+    /// It takes a cell and its distance from a goal in metres.
+    pub fn find_within(
+        &mut self,
+        goals: impl Iterator<Item = usize>,
+        may_enter: impl Fn(usize, f32) -> bool,
+    ) -> FlowField {
         let grid = *self.map.grid();
-        self.wave.spread(self.map, std::iter::once(goal), reach);
+        self.wave
+            .spread_within(self.map, self.walker, goals, may_enter);
+        if self.wave.reached().is_empty() {
+            return FlowField::nowhere(grid);
+        }
         let (low, high) = bounds(&grid, self.wave.reached());
         let size = high - low + 1;
         let mut field = FlowField {
@@ -97,13 +117,19 @@ impl<'a> WayFinder<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
+
     use super::*;
+    use crate::arena::Arena;
     use crate::city::CityMap;
     use crate::city::tests_support::{block, empty_city};
     use crate::grid::CELL;
 
     fn way(map: &WalkMap, goal: Vec2, reach: f32) -> FlowField {
-        WayFinder::new(map).find(map.open_cell_at(goal).unwrap(), reach)
+        WayFinder::new(map, Walker::Healthy).find_within(
+            iter::once(map.open_cell_at(goal).unwrap()),
+            |_, distance| distance <= reach,
+        )
     }
 
     fn walk(map: &WalkMap, field: &FlowField, start: Vec2) -> (Vec2, f32) {
@@ -119,7 +145,7 @@ mod tests {
 
     #[test]
     fn an_open_field_is_crossed_in_a_straight_line() {
-        let map = WalkMap::new(&empty_city(200.0));
+        let map = WalkMap::new(&empty_city(200.0), Arena::everywhere());
         let goal = Vec2::new(71.0, 31.0);
         let field = way(&map, goal, 1000.0);
 
@@ -136,10 +162,13 @@ mod tests {
 
     #[test]
     fn a_wall_of_water_is_walked_around() {
-        let map = WalkMap::new(&CityMap {
-            water: vec![block(-10.0, -100.0, 10.0, 60.0)],
-            ..empty_city(200.0)
-        });
+        let map = WalkMap::new(
+            &CityMap {
+                water: vec![block(-10.0, -100.0, 10.0, 60.0)],
+                ..empty_city(200.0)
+            },
+            Arena::everywhere(),
+        );
         let field = way(&map, Vec2::new(51.0, 1.0), 1000.0);
         let (_, length) = walk(&map, &field, Vec2::new(-50.0, 0.0));
 
@@ -152,7 +181,7 @@ mod tests {
 
     #[test]
     fn nobody_is_called_from_beyond_the_reach() {
-        let map = WalkMap::new(&empty_city(200.0));
+        let map = WalkMap::new(&empty_city(200.0), Arena::everywhere());
         let field = way(&map, Vec2::ZERO, 50.0);
         let direction = |x| field.direction(map.open_cell_at(Vec2::new(x, 0.0)).unwrap());
 
@@ -162,11 +191,11 @@ mod tests {
 
     #[test]
     fn a_search_is_not_disturbed_by_the_one_before() {
-        let map = WalkMap::new(&empty_city(200.0));
+        let map = WalkMap::new(&empty_city(200.0), Arena::everywhere());
         let cell = |x: f32| map.open_cell_at(Vec2::new(x, 0.0)).unwrap();
-        let mut finder = WayFinder::new(&map);
-        finder.find(cell(-50.0), 1000.0);
-        let second = finder.find(cell(50.0), 1000.0);
+        let mut finder = WayFinder::new(&map, Walker::Healthy);
+        finder.find_within(iter::once(cell(-50.0)), |_, _| true);
+        let second = finder.find_within(iter::once(cell(50.0)), |_, _| true);
 
         for x in [-90.0, 0.0, 90.0] {
             let expected = way(&map, Vec2::new(50.0, 0.0), 1000.0).direction(cell(x));

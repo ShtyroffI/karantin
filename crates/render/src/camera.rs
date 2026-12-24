@@ -99,15 +99,20 @@ impl Camera {
     ///
     /// Cursor coordinates run from -1 to 1, `x` to the right and `y` up.
     pub fn ground_at(&self, cursor: Vec2) -> Option<Vec2> {
-        let to_world = self.view_projection().inverse();
-        let start = to_world.project_point3(cursor.extend(0.0));
-        let direction = to_world.project_point3(cursor.extend(0.5)) - start;
+        let (start, direction) = self.ray(cursor);
         if direction.z >= 0.0 {
             return None;
         }
         let ground = (start - direction * (start.z / direction.z)).truncate();
         let reach = self.distance * LONGEST_REACH;
         (ground.distance(self.target) <= reach).then_some(ground)
+    }
+
+    /// The line from the camera through the cursor: where it starts and where it goes.
+    pub fn ray(&self, cursor: Vec2) -> (Vec3, Vec3) {
+        let to_world = self.view_projection().inverse();
+        let start = to_world.project_point3(cursor.extend(0.0));
+        (start, to_world.project_point3(cursor.extend(0.5)) - start)
     }
 
     /// Where the camera is in the world.

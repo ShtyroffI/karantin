@@ -1,48 +1,116 @@
 //! Loads the city and starts the game.
 
+mod battle;
+mod builder;
 mod controls;
+mod defence;
+mod effects;
 mod frames;
+mod free;
 mod game;
 mod game_window;
+mod hud;
 mod options;
 mod overlay;
+mod play;
+mod pointer;
+mod presenter;
+mod scenario;
+mod session;
+#[cfg(test)]
+mod test_city;
+mod words;
 mod world;
 mod world_clock;
 
 use std::error::Error;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use ::game::Plan;
+use defence::DefencePlay;
+use free::FreePlay;
 use game::Game;
-use options::Options;
+use options::{Mode, Options};
+use play::Play;
+use session::Session;
+use sim::arena::Arena;
 use sim::city::CityMap;
 use sim::crowd::{Crowd, STEPS_PER_SECOND};
+use sim::ground::Ground;
 use winit::event_loop::EventLoop;
 
 const NIZHNY_CENTER: &str = include_str!("../../../assets/maps/nizhny_center.ron");
 /// Measurements always see the same crowd and the same outbreak, one of the fastest.
 const MEASURED_SEED: u64 = 5;
+/// The same for the battle. With most seeds the troops put the outbreak down or lose at once.
+const MEASURED_BATTLE_SEED: u64 = 15;
 const MEASURED_TIME: Duration = Duration::from_secs(10);
 /// By this time the outbreak is in full swing, and the city needs the most work.
 const STEPS_BEFORE_MEASUREMENT: u32 = 180 * STEPS_PER_SECOND;
+/// By this time hundreds of zombies storm the defences, and the troops still hold.
+const STEPS_BEFORE_BATTLE_MEASUREMENT: u32 = 140 * STEPS_PER_SECOND;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let options = Options::read(std::env::args().skip(1))?;
-    let city: CityMap = ron::from_str(NIZHNY_CENTER)?;
-    let (crowd, measure_for) = if options.is_measurement {
-        (infected_crowd(&city, options.people), Some(MEASURED_TIME))
-    } else {
-        (Crowd::new(&city, options.people, new_seed()), None)
-    };
+    let city: Arc<CityMap> = Arc::new(ron::from_str(NIZHNY_CENTER)?);
+    let play = prepare(&options, &city);
+    let measure_for = options.mode.is_measurement().then_some(MEASURED_TIME);
 
-    let mut game = Game::new(city, crowd, options.speed, measure_for);
+    let mut game = Game::new(city, play, measure_for);
     EventLoop::new()?.run_app(&mut game)?;
     game.into_result()
 }
 
-fn infected_crowd(city: &CityMap, people: usize) -> Crowd {
+fn prepare(options: &Options, city: &Arc<CityMap>) -> Box<dyn Play> {
+    let speed = options.speed;
+    match options.mode {
+        Mode::Defence => {
+            let ground = scenario::ground(city.clone());
+            let plan = scenario::new_plan(&ground, new_seed());
+            let session = Session::new(ground, plan, speed);
+            Box::new(DefencePlay::new(session, new_seed))
+        }
+        Mode::MeasureDefence => {
+            let ground = scenario::ground(city.clone());
+            let (plan, crowd) = measured_battle(&ground);
+            let session = Session::new(ground, plan, speed);
+            Box::new(DefencePlay::in_battle(session, crowd, new_seed))
+        }
+        Mode::Free => Box::new(FreePlay::new(
+            free_crowd(city, options.people, new_seed()),
+            speed,
+        )),
+        Mode::Measure => {
+            let crowd = free_crowd(city, options.people, MEASURED_SEED);
+            let crowd = lived(crowd, STEPS_BEFORE_MEASUREMENT);
+            Box::new(FreePlay::new(crowd, speed))
+        }
+    }
+}
+
+/// The defence that is measured and its battle at the moment when the measurement starts.
+fn measured_battle(ground: &Arc<Ground>) -> (Plan, Crowd) {
+    let plan = scenario::measured_plan(ground, MEASURED_BATTLE_SEED);
+    let crowd = Crowd::new(
+        ground.clone(),
+        plan.residents(),
+        plan.defences(),
+        MEASURED_BATTLE_SEED,
+    );
+    (plan, lived(crowd, STEPS_BEFORE_BATTLE_MEASUREMENT))
+}
+
+/// A crowd in the whole city with nothing built.
+fn free_crowd(city: &Arc<CityMap>, people: usize, seed: u64) -> Crowd {
+    let ground = Arc::new(Ground::new(city.clone(), Arena::everywhere()));
+    let residents = ground.settle(people, seed);
+    Crowd::new(ground, &residents, &Default::default(), seed)
+}
+
+fn lived(mut crowd: Crowd, steps: u32) -> Crowd {
     println!("waiting for the outbreak to grow");
-    let mut crowd = Crowd::new(city, people, MEASURED_SEED);
-    for _ in 0..STEPS_BEFORE_MEASUREMENT {
+    for _ in 0..steps {
         crowd.step();
     }
     crowd
@@ -57,6 +125,7 @@ fn new_seed() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world_clock::Speed;
     use sim::city::RoadLevel;
 
     #[test]
@@ -71,5 +140,46 @@ mod tests {
                 .any(|road| road.level == RoadLevel::Bridge)
         );
         assert!(!city.water.is_empty() && !city.walls.is_empty());
+    }
+
+    #[test]
+    fn the_measured_battle_has_a_zone_with_four_gates_and_troops() {
+        let city = Arc::new(ron::from_str(NIZHNY_CENTER).unwrap());
+        let ground = scenario::ground(city);
+
+        let plan = scenario::measured_plan(&ground, MEASURED_BATTLE_SEED);
+
+        assert_eq!(plan.defences().zones.len(), 1);
+        assert!(
+            (0.16..0.18).contains(&plan.coverage()),
+            "{}",
+            plan.coverage()
+        );
+        assert_eq!(plan.defences().gates.len(), 4);
+        assert!(plan.defences().troops.len() >= 6);
+    }
+
+    #[test]
+    fn the_measured_battle_goes_on_through_the_whole_measurement() {
+        const HUNDREDS: usize = 300;
+        const LAST_SECONDS: u32 = 5;
+        let city = Arc::new(ron::from_str(NIZHNY_CENTER).unwrap());
+        let (_, mut crowd) = measured_battle(&scenario::ground(city));
+        assert!(crowd.census().zombies >= HUNDREDS, "{:?}", crowd.census());
+
+        let fastest = Speed::Quadruple.factor() * STEPS_PER_SECOND;
+        let seconds = (frames::WARM_UP + MEASURED_TIME).as_secs() as u32;
+        for _ in 0..(seconds - LAST_SECONDS) * fastest {
+            crowd.step();
+        }
+        crowd.take_events();
+        for _ in 0..LAST_SECONDS * fastest {
+            crowd.step();
+        }
+
+        assert!(!crowd.is_over());
+        assert!(crowd.census().zombies >= HUNDREDS, "{:?}", crowd.census());
+        assert!(!crowd.troops().is_empty());
+        assert!(!crowd.take_events().is_empty(), "nobody fires");
     }
 }

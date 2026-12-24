@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 sim.workspace = true
+game.workspace = true
 render.workspace = true
 glam.workspace = true
 ron.workspace = true

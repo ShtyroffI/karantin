@@ -9,22 +9,28 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use glam::{Vec2, Vec3};
-use render::{Dot, DotLook};
-use sim::crowd::{Census, Crowd};
+use glam::Vec3;
+use render::{BarrierLook, BarrierShape, Dot, DotLook};
+use sim::barriers::{Barrier, Piece};
+use sim::crowd::Crowd;
 use sim::person::{Health, Person};
+use sim::troops::{BattleEvent, TroopKind};
+
+use crate::battle::BattleReport;
 
 /// The city after some steps.
 pub struct Moment {
-    /// They move from the places of the moment before.
+    /// The living. They move from their places of the moment before.
     pub dots: Vec<Dot>,
-    pub census: Census,
+    pub report: BattleReport,
+    /// Shots and blasts of these steps.
+    pub events: Vec<BattleEvent>,
     pub step_times: Vec<Duration>,
 }
 
 enum Order {
     MakeMoment { steps: u32 },
-    Call(Vec2),
+    Deploy { kind: TroopKind, house: usize },
 }
 
 pub struct World {
@@ -44,11 +50,12 @@ impl fmt::Display for WorldStopped {
 impl Error for WorldStopped {}
 
 impl World {
-    /// Starts to prepare the first moment at once.
-    pub fn start(crowd: Crowd) -> Self {
+    /// Makes the crowd in the new thread, because that takes a while, and starts to prepare the
+    /// first moment at once.
+    pub fn start(make_crowd: impl FnOnce() -> Crowd + Send + 'static) -> Self {
         let (orders, inbox) = channel();
         let (outbox, moments) = channel();
-        thread::spawn(move || run(crowd, &inbox, &outbox));
+        thread::spawn(move || run(make_crowd(), &inbox, &outbox));
         let world = Self { orders, moments };
         world.prepare(1);
         world
@@ -67,9 +74,9 @@ impl World {
         }
     }
 
-    /// Calls residents to a point of the map.
-    pub fn call(&self, point: Vec2) {
-        self.send(Order::Call(point));
+    /// Puts soldiers into a house.
+    pub fn deploy(&self, kind: TroopKind, house: usize) {
+        self.send(Order::Deploy { kind, house });
     }
 
     fn prepare(&self, steps: u32) {
@@ -82,13 +89,21 @@ impl World {
     }
 }
 
-/// Ends when the window is gone.
+/// Ends when the window is gone or the game starts again.
 fn run(mut crowd: Crowd, orders: &Receiver<Order>, moments: &Sender<Moment>) {
+    let mut deployed = 0;
     while let Ok(order) = orders.recv() {
         match order {
-            Order::Call(point) => crowd.call(point),
+            Order::Deploy { kind, house } => {
+                // The player has been refused already where soldiers cannot go.
+                crowd.deploy(kind, house);
+                deployed += 1;
+            }
             Order::MakeMoment { steps } => {
-                if moments.send(make_moment(&mut crowd, steps)).is_err() {
+                if moments
+                    .send(make_moment(&mut crowd, steps, deployed))
+                    .is_err()
+                {
                     return;
                 }
             }
@@ -96,7 +111,7 @@ fn run(mut crowd: Crowd, orders: &Receiver<Order>, moments: &Sender<Moment>) {
     }
 }
 
-fn make_moment(crowd: &mut Crowd, steps: u32) -> Moment {
+fn make_moment(crowd: &mut Crowd, steps: u32, deployed: usize) -> Moment {
     let before: Vec<Vec3> = crowd
         .people()
         .iter()
@@ -108,39 +123,57 @@ fn make_moment(crowd: &mut Crowd, steps: u32) -> Moment {
         start.elapsed()
     };
     let step_times = (0..steps).map(step).collect();
-    let dot =
-        |(person, from): (&Person, Vec3)| Dot::new(from, person.position, look(person.health));
+    let dot = |(person, from): (&Person, Vec3)| {
+        look(person.health).map(|look| Dot::new(from, person.position, look))
+    };
+    let troops = crowd.troops().iter();
     Moment {
-        dots: crowd.people().iter().zip(before).map(dot).collect(),
-        census: crowd.census(),
+        dots: crowd.people().iter().zip(before).filter_map(dot).collect(),
+        report: BattleReport {
+            census: crowd.census(),
+            troops: troops.map(|troop| (troop.kind, troop.house)).collect(),
+            barriers: crowd.barriers().iter().map(shape).collect(),
+            deployed,
+            is_over: crowd.is_over(),
+        },
+        events: crowd.take_events(),
         step_times,
     }
 }
 
-fn look(health: Health) -> DotLook {
+/// The dead are not drawn.
+fn look(health: Health) -> Option<DotLook> {
     match health {
-        Health::Healthy => DotLook::Healthy,
-        Health::Bitten => DotLook::Bitten,
-        Health::Zombie => DotLook::Zombie,
+        Health::Healthy => Some(DotLook::Healthy),
+        Health::Bitten => Some(DotLook::Bitten),
+        Health::Zombie => Some(DotLook::Zombie),
+        Health::Dead => None,
+    }
+}
+
+fn shape(piece: &Piece) -> BarrierShape {
+    BarrierShape {
+        start: piece.edge.start,
+        end: piece.edge.end,
+        kind: match piece.kind {
+            Barrier::Wall => BarrierLook::Wall,
+            Barrier::Gate => BarrierLook::Gate,
+        },
+        strength: piece.strength(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim::city::CityMap;
+    use crate::test_city;
 
     fn world() -> World {
-        let city = CityMap {
-            name: "Test".into(),
-            size: Vec2::splat(100.0),
-            buildings: vec![],
-            walls: vec![],
-            roads: vec![],
-            water: vec![],
-            greenery: vec![],
-        };
-        World::start(Crowd::new(&city, 10, 1))
+        let ground = test_city::ground();
+        World::start(move || {
+            let residents = ground.settle(10, 1);
+            Crowd::new(ground, &residents, &Default::default(), 1)
+        })
     }
 
     fn wait_for_moment(world: &World, steps: u32) -> Moment {
@@ -157,10 +190,26 @@ mod tests {
     #[test]
     fn a_moment_has_as_many_steps_as_were_asked_for_before() {
         let world = world();
-        world.call(Vec2::ZERO);
 
         assert_eq!(wait_for_moment(&world, 4).step_times.len(), 1);
         assert_eq!(wait_for_moment(&world, 2).step_times.len(), 4);
         assert_eq!(wait_for_moment(&world, 1).step_times.len(), 2);
+    }
+
+    #[test]
+    fn a_moment_tells_how_many_orders_it_has_seen() {
+        let world = world();
+        assert_eq!(wait_for_moment(&world, 1).report.deployed, 0);
+
+        world.deploy(TroopKind::Sniper, test_city::LARGE);
+        let start = Instant::now();
+        let report = loop {
+            let report = wait_for_moment(&world, 1).report;
+            if report.deployed == 1 || start.elapsed() > Duration::from_secs(10) {
+                break report;
+            }
+        };
+
+        assert_eq!(report.troops, [(TroopKind::Sniper, test_city::LARGE)]);
     }
 }
