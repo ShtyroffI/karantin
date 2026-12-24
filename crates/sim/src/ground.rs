@@ -33,7 +33,7 @@ impl Ground {
         Self {
             arena_cell_count: count_arena_cells(arena, map.grid()),
             map,
-            skyline: Skyline::new(&city),
+            skyline: Skyline::new(&city, arena),
             city,
             arena,
         }

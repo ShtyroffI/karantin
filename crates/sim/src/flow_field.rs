@@ -5,7 +5,7 @@
 
 use std::f32::consts::TAU;
 
-use glam::{IVec2, Vec2};
+use glam::Vec2;
 
 use crate::grid::Grid;
 use crate::walk_map::{WalkMap, Walker};
@@ -13,19 +13,50 @@ use crate::wave::Wave;
 
 pub struct FlowField {
     grid: Grid,
-    /// Only the part of the map with ways to the goal is stored: a rectangle that starts here.
-    corner: IVec2,
-    size: IVec2,
+    /// Only the part of the grid with ways to the goal is stored: of every row from the first
+    /// cell with a way to the last one, starting with this row.
+    first_row: i32,
+    rows: Vec<Row>,
     arrows: Vec<Arrow>,
 }
 
+#[derive(Clone, Copy)]
+struct Row {
+    first_column: i32,
+    length: u32,
+    /// Where the arrows of the row start.
+    start: u32,
+}
+
 impl FlowField {
-    fn nowhere(grid: Grid) -> Self {
+    /// Without ways yet, but with room for them at all these cells.
+    fn around(grid: Grid, cells: impl Iterator<Item = usize> + Clone) -> Self {
+        let rows_of = cells.clone().map(|cell| grid.position(cell).y);
+        let first_row = rows_of.clone().min().unwrap_or(0);
+        let row_count = rows_of.max().map_or(0, |last| last - first_row + 1);
+        let mut spans = vec![(i32::MAX, i32::MIN); row_count as usize];
+        for cell in cells {
+            let position = grid.position(cell);
+            let (first, last) = &mut spans[(position.y - first_row) as usize];
+            (*first, *last) = ((*first).min(position.x), (*last).max(position.x));
+        }
+        let mut start = 0;
+        let rows = spans.into_iter().map(|(first, last)| {
+            // A row without cells stays empty.
+            let length = last.saturating_sub(first).saturating_add(1).max(0) as u32;
+            let row = Row {
+                first_column: first,
+                length,
+                start,
+            };
+            start += length;
+            row
+        });
         Self {
+            rows: rows.collect(),
+            arrows: vec![Arrow::NONE; start as usize],
             grid,
-            corner: IVec2::ZERO,
-            size: IVec2::ZERO,
-            arrows: Vec::new(),
+            first_row,
         }
     }
 
@@ -35,18 +66,11 @@ impl FlowField {
     }
 
     fn index(&self, cell: usize) -> Option<usize> {
-        let position = self.grid.position(cell) - self.corner;
-        let is_inside = position.cmpge(IVec2::ZERO).all() && position.cmplt(self.size).all();
-        is_inside.then(|| (position.y * self.size.x + position.x) as usize)
+        let position = self.grid.position(cell);
+        let row = self.rows.get((position.y - self.first_row) as usize)?;
+        let column = position.x.wrapping_sub(row.first_column) as u32;
+        (column < row.length).then(|| (row.start + column) as usize)
     }
-}
-
-/// The lowest and the highest column and row of the cells.
-fn bounds(grid: &Grid, cells: &[usize]) -> (IVec2, IVec2) {
-    let positions = cells.iter().map(|&cell| grid.position(cell));
-    positions.fold((IVec2::MAX, IVec2::MIN), |(low, high), position| {
-        (low.min(position), high.max(position))
-    })
 }
 
 /// A direction in one byte, because every field has millions of them.
@@ -94,18 +118,8 @@ impl<'a> WayFinder<'a> {
         let grid = *self.map.grid();
         self.wave
             .spread_within(self.map, self.walker, goals, may_enter);
-        if self.wave.reached().is_empty() {
-            return FlowField::nowhere(grid);
-        }
-        let (low, high) = bounds(&grid, self.wave.reached());
-        let size = high - low + 1;
-        let mut field = FlowField {
-            grid,
-            corner: low,
-            size,
-            arrows: vec![Arrow::NONE; (size.x * size.y) as usize],
-        };
-        for &cell in self.wave.reached() {
+        let mut field = FlowField::around(grid, self.wave.reached());
+        for cell in self.wave.reached() {
             let direction = self.wave.direction(self.map, cell);
             if let (Some(index), Some(direction)) = (field.index(cell), direction) {
                 field.arrows[index] = Arrow::new(direction);

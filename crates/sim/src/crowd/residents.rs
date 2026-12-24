@@ -99,7 +99,10 @@ impl Crowd {
     }
 
     fn random_near_walk(&mut self, here: usize) -> Option<Goal> {
-        let chosen = random_reachable(&self.places.near, here, &mut self.random);
+        let near = &self.places.near;
+        // In a large city few of the places are near, and blind tries may miss all of them.
+        let chosen = random_reachable(near, here, &mut self.random)
+            .or_else(|| one_of_reachable(near, here, &mut self.random));
         chosen.map(Goal::Near)
     }
 
@@ -172,6 +175,14 @@ impl Crowd {
             });
         Some(own.unwrap_or(common))
     }
+}
+
+/// Looks at every place.
+fn one_of_reachable(places: &[Place], here: usize, random: &mut Random) -> Option<usize> {
+    let reachable: Vec<usize> = (0..places.len())
+        .filter(|&place| places[place].way.direction(here).is_some())
+        .collect();
+    reachable.get(random.index(reachable.len())).copied()
 }
 
 fn random_reachable(places: &[Place], here: usize, random: &mut Random) -> Option<usize> {

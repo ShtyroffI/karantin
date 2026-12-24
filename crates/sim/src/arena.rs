@@ -29,6 +29,11 @@ impl Arena {
         }
     }
 
+    /// The south-west and north-east corners of the square around the circle.
+    pub fn bounds(&self) -> (Vec2, Vec2) {
+        (self.center - self.radius, self.center + self.radius)
+    }
+
     pub fn contains(&self, point: Vec2) -> bool {
         point.distance(self.center) <= self.radius
     }
