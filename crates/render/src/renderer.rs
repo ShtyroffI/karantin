@@ -184,7 +184,7 @@ impl Renderer {
         self.ground.draw(&encoder, &self.layers.ground);
         self.standing.draw(&encoder, &self.layers.shadow);
         self.standing.draw(&encoder, &self.layers.standing);
-        self.dots.draw(&encoder, &self.layers.dots, camera, view);
+        self.dots.draw(&encoder, &self.layers, camera, view);
         encoder.endEncoding();
         Ok(commands)
     }

@@ -19,7 +19,8 @@ pub struct WalkMap {
 
 impl WalkMap {
     /// Everything is open except water, houses and walls. Passages lead through houses and walls,
-    /// bridges lead over anything.
+    /// bridges lead over anything. The edge of the map is closed, so every open cell has
+    /// four neighbours.
     pub fn new(city: &CityMap) -> Self {
         let grid = Grid::new(city.size);
         let mut cells = vec![Cell::Ground; grid.cell_count()];
@@ -41,6 +42,11 @@ impl WalkMap {
         };
         open_roads(RoadLevel::Passage, Cell::Ground);
         open_roads(RoadLevel::Bridge, Cell::Bridge);
+        for (cell, surface) in cells.iter_mut().enumerate() {
+            if grid.is_on_edge(cell) {
+                *surface = Cell::Closed;
+            }
+        }
 
         let mut map = Self { grid, cells };
         map.close_all_but_the_largest_part();
@@ -93,6 +99,15 @@ impl WalkMap {
     /// The cell at this point if people can stand there.
     pub fn open_cell_at(&self, point: Vec2) -> Option<usize> {
         self.grid.cell_at(point).filter(|&cell| self.is_open(cell))
+    }
+
+    /// Tells whether one can walk straight from one point to the other.
+    pub fn is_way_open(&self, from: Vec2, to: Vec2) -> bool {
+        let checks = (from.distance(to) / (CELL / 2.0)).ceil().max(1.0) as u32;
+        (0..=checks).all(|check| {
+            let point = from.lerp(to, check as f32 / checks as f32);
+            self.open_cell_at(point).is_some()
+        })
     }
 
     /// Useful when the point itself is inside a house.
@@ -194,6 +209,16 @@ mod tests {
         assert!(!is_open(&WalkMap::new(&city), -20.0, 0.0));
         city.roads = vec![road(&path, RoadLevel::Passage)];
         assert!(is_open(&WalkMap::new(&city), -20.0, 0.0));
+    }
+
+    #[test]
+    fn a_straight_way_does_not_lead_through_walls() {
+        let map = WalkMap::new(&city());
+        let from = Vec2::new(-20.0, -20.0);
+
+        assert!(map.is_way_open(from, Vec2::new(0.0, -20.0)));
+        assert!(!map.is_way_open(from, Vec2::new(-20.0, 20.0)));
+        assert!(map.is_way_open(from, from));
     }
 
     #[test]

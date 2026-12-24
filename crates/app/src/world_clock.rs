@@ -1,30 +1,76 @@
-//! Decides when the world makes its next step: frames and steps have different rates.
+//! Tells when to show the next moment of the city: frames and moments have different rates.
 
 use std::time::Duration;
 
-const STEP: Duration = Duration::from_nanos(1_000_000_000 / sim::crowd::STEPS_PER_SECOND as u64);
+/// At a higher speed the city makes more steps per moment, not more moments.
+const MOMENT: Duration = Duration::from_nanos(1_000_000_000 / sim::crowd::STEPS_PER_SECOND as u64);
 
 #[derive(Default)]
 pub struct WorldClock {
-    /// Time that has passed since the last step.
-    since_step: Duration,
+    is_paused: bool,
+    speed: Speed,
+    /// Time that has passed since the last moment.
+    since_moment: Duration,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Speed {
+    #[default]
+    Normal,
+    Double,
+    Quadruple,
+}
+
+impl Speed {
+    pub fn factor(self) -> u32 {
+        match self {
+            Self::Normal => 1,
+            Self::Double => 2,
+            Self::Quadruple => 4,
+        }
+    }
 }
 
 impl WorldClock {
-    /// Returns how many steps the world must make after this frame time.
-    pub fn advance(&mut self, elapsed: Duration) -> u32 {
-        self.since_step += elapsed;
-        let mut steps = 0;
-        while self.since_step >= STEP {
-            self.since_step -= STEP;
-            steps += 1;
+    pub fn advance(&mut self, elapsed: Duration) {
+        if !self.is_paused {
+            self.since_moment += elapsed;
         }
-        steps
     }
 
-    /// Part of the current step that has passed, from 0 to 1.
+    /// Never during a pause.
+    pub fn is_moment_over(&self) -> bool {
+        !self.is_paused && self.since_moment >= MOMENT
+    }
+
+    /// Must be called when the next moment is shown. Time lost by waiting for it is not made up,
+    /// otherwise a slow city would jump.
+    pub fn start_moment(&mut self) {
+        self.since_moment = self.since_moment.saturating_sub(MOMENT).min(MOMENT);
+    }
+
+    /// Part of the current moment that has passed, from 0 to 1.
     pub fn progress(&self) -> f32 {
-        self.since_step.div_duration_f32(STEP)
+        self.since_moment.div_duration_f32(MOMENT).min(1.0)
+    }
+
+    pub fn steps_per_moment(&self) -> u32 {
+        self.speed.factor()
+    }
+
+    pub fn toggle_pause(&mut self) {
+        self.is_paused = !self.is_paused;
+    }
+
+    /// A chosen speed also ends the pause.
+    pub fn set_speed(&mut self, speed: Speed) {
+        self.speed = speed;
+        self.is_paused = false;
+    }
+
+    /// `None` during a pause.
+    pub fn speed(&self) -> Option<Speed> {
+        (!self.is_paused).then_some(self.speed)
     }
 }
 
@@ -33,27 +79,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn steps_do_not_depend_on_the_frame_rate() {
-        for frames in [7, 60, 144] {
+    fn moments_do_not_depend_on_the_frame_rate() {
+        for frames in [30, 60, 144] {
             let mut clock = WorldClock::default();
-            let frame = Duration::from_secs(10) / frames;
-            let steps: u32 = (0..frames).map(|_| clock.advance(frame)).sum();
-
-            assert!(
-                (199..=200).contains(&steps),
-                "{frames} frames: {steps} steps"
-            );
-            assert!((0.0..=1.0).contains(&clock.progress()));
+            let mut moments = 0;
+            for _ in 0..frames * 10 {
+                clock.advance(Duration::from_secs(1) / frames);
+                if clock.is_moment_over() {
+                    clock.start_moment();
+                    moments += 1;
+                }
+                assert!((0.0..=1.0).contains(&clock.progress()));
+            }
+            assert!((199..=200).contains(&moments), "{frames} frames: {moments}");
         }
     }
 
     #[test]
-    fn progress_grows_between_steps() {
+    fn a_late_moment_is_waited_for_and_not_made_up() {
         let mut clock = WorldClock::default();
-        assert_eq!(clock.advance(STEP / 4), 0);
+        clock.advance(MOMENT * 10);
+        assert_eq!(clock.progress(), 1.0);
+
+        clock.start_moment();
+        clock.start_moment();
+        assert!(!clock.is_moment_over());
+    }
+
+    #[test]
+    fn a_pause_stops_time_until_it_ends() {
+        let mut clock = WorldClock::default();
+        clock.advance(MOMENT / 4);
+        clock.toggle_pause();
+        clock.advance(MOMENT);
+        assert_eq!(clock.speed(), None);
         assert!((clock.progress() - 0.25).abs() < 0.001);
 
-        assert_eq!(clock.advance(STEP), 1);
-        assert!((clock.progress() - 0.25).abs() < 0.001);
+        clock.toggle_pause();
+        clock.advance(MOMENT);
+        assert!(clock.is_moment_over());
+
+        clock.toggle_pause();
+        assert!(!clock.is_moment_over());
+    }
+
+    #[test]
+    fn a_chosen_speed_ends_the_pause() {
+        let mut clock = WorldClock::default();
+        clock.toggle_pause();
+        clock.set_speed(Speed::Quadruple);
+
+        assert_eq!(clock.speed(), Some(Speed::Quadruple));
+        assert_eq!(clock.steps_per_moment(), 4);
     }
 }

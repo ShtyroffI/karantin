@@ -28,6 +28,8 @@ pub struct Layers {
     pub shadow: Layer,
     /// Hides what is behind it.
     pub standing: Layer,
+    /// Light around points. The city hides it, and it hides nothing.
+    pub glow: Layer,
     /// Round points that the city hides, but that hide nothing themselves.
     pub dots: Layer,
 }
@@ -51,6 +53,12 @@ impl Layers {
             shadow: Layer {
                 pipeline: pipeline(device, &library, "shadow_vertex", "shadow_fragment", true)?,
                 depth: once_per_pixel(device)?,
+                cull: MTLCullMode::None,
+            },
+            glow: Layer {
+                // The shader mixes with the picture below itself.
+                pipeline: pipeline(device, &library, "glow_vertex", "glow_fragment", false)?,
+                depth: hidden_by_nearer(device)?,
                 cull: MTLCullMode::None,
             },
             dots: Layer {

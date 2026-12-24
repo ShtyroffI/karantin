@@ -13,7 +13,7 @@ mod targets;
 mod triangulate;
 
 pub use camera::Camera;
-pub use dots::Dot;
+pub use dots::{Dot, DotLook};
 pub use error::RenderError;
 pub use renderer::{Renderer, Snapshot};
 pub use surface::WindowSurface;

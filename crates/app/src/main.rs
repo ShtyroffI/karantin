@@ -4,48 +4,54 @@ mod controls;
 mod frames;
 mod game;
 mod game_window;
+mod options;
 mod overlay;
+mod world;
 mod world_clock;
 
 use std::error::Error;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use game::Game;
+use options::Options;
 use sim::city::CityMap;
-use sim::crowd::Crowd;
+use sim::crowd::{Crowd, STEPS_PER_SECOND};
 use winit::event_loop::EventLoop;
 
 const NIZHNY_CENTER: &str = include_str!("../../../assets/maps/nizhny_center.ron");
-const PEOPLE: usize = 20_000;
-/// The same number gives the same crowd at every start.
-const SEED: u64 = 1221;
-const MEASURE: &str = "--measure";
-/// Followed by a number of people, for speed measurements.
-const PEOPLE_OPTION: &str = "--people";
+/// Measurements always see the same crowd and the same outbreak, one of the fastest.
+const MEASURED_SEED: u64 = 5;
 const MEASURED_TIME: Duration = Duration::from_secs(10);
+/// By this time the outbreak is in full swing, and the city needs the most work.
+const STEPS_BEFORE_MEASUREMENT: u32 = 180 * STEPS_PER_SECOND;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let measure_for = arguments
-        .iter()
-        .any(|argument| argument == MEASURE)
-        .then_some(MEASURED_TIME);
+    let options = Options::read(std::env::args().skip(1))?;
     let city: CityMap = ron::from_str(NIZHNY_CENTER)?;
-    let crowd = Crowd::new(&city, people_count(&arguments)?, SEED);
+    let (crowd, measure_for) = if options.is_measurement {
+        (infected_crowd(&city, options.people), Some(MEASURED_TIME))
+    } else {
+        (Crowd::new(&city, options.people, new_seed()), None)
+    };
 
-    let mut game = Game::new(city, crowd, measure_for);
+    let mut game = Game::new(city, crowd, options.speed, measure_for);
     EventLoop::new()?.run_app(&mut game)?;
     game.into_result()
 }
 
-fn people_count(arguments: &[String]) -> Result<usize, Box<dyn Error>> {
-    let Some(option) = arguments.iter().position(|text| text == PEOPLE_OPTION) else {
-        return Ok(PEOPLE);
-    };
-    arguments
-        .get(option + 1)
-        .and_then(|number| number.parse().ok())
-        .ok_or_else(|| format!("{PEOPLE_OPTION} needs a number").into())
+fn infected_crowd(city: &CityMap, people: usize) -> Crowd {
+    println!("waiting for the outbreak to grow");
+    let mut crowd = Crowd::new(city, people, MEASURED_SEED);
+    for _ in 0..STEPS_BEFORE_MEASUREMENT {
+        crowd.step();
+    }
+    crowd
+}
+
+/// Differs at every start, so that the outbreak begins in a new place.
+fn new_seed() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |time| time.as_nanos() as u64)
 }
 
 #[cfg(test)]
@@ -65,18 +71,5 @@ mod tests {
                 .any(|road| road.level == RoadLevel::Bridge)
         );
         assert!(!city.water.is_empty() && !city.walls.is_empty());
-    }
-
-    #[test]
-    fn the_number_of_people_can_be_given() {
-        let count = |arguments: &[&str]| {
-            let arguments: Vec<String> = arguments.iter().map(ToString::to_string).collect();
-            people_count(&arguments).ok()
-        };
-
-        assert_eq!(count(&["--measure"]), Some(PEOPLE));
-        assert_eq!(count(&["--people", "500", "--measure"]), Some(500));
-        assert_eq!(count(&["--people"]), None);
-        assert_eq!(count(&["--people", "many"]), None);
     }
 }

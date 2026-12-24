@@ -7,8 +7,9 @@ use std::f32::consts::TAU;
 
 use glam::{IVec2, Vec2};
 
-use crate::grid::{CELL, Grid};
+use crate::grid::Grid;
 use crate::walk_map::WalkMap;
+use crate::wave::Wave;
 
 pub struct FlowField {
     grid: Grid,
@@ -58,27 +59,25 @@ impl Arrow {
     }
 }
 
-/// Finds ways one after another. Keeps its memory between them, because clearing millions of cells
-/// for every goal would take longer than the search.
+/// Finds ways one after another.
 pub struct WayFinder<'a> {
     map: &'a WalkMap,
-    /// Lengths of the shortest ways to the goal, in cells. Infinite where no way is known.
-    distances: Vec<f32>,
+    wave: Wave,
 }
 
 impl<'a> WayFinder<'a> {
     pub fn new(map: &'a WalkMap) -> Self {
         Self {
             map,
-            distances: vec![f32::INFINITY; map.grid().cell_count()],
+            wave: Wave::new(map),
         }
     }
 
     /// Cells farther than `reach` metres of walking stay without a direction.
     pub fn find(&mut self, goal: usize, reach: f32) -> FlowField {
         let grid = *self.map.grid();
-        let reached = self.spread_wave(goal, reach / CELL);
-        let (low, high) = bounds(&grid, &reached);
+        self.wave.spread(self.map, std::iter::once(goal), reach);
+        let (low, high) = bounds(&grid, self.wave.reached());
         let size = high - low + 1;
         let mut field = FlowField {
             grid,
@@ -86,83 +85,14 @@ impl<'a> WayFinder<'a> {
             size,
             arrows: vec![Arrow::NONE; (size.x * size.y) as usize],
         };
-        for &cell in reached.iter().filter(|&&cell| cell != goal) {
-            if let Some(index) = field.index(cell) {
-                field.arrows[index] = arrow(self.map, &self.distances, cell);
+        for &cell in self.wave.reached() {
+            let direction = self.wave.direction(self.map, cell);
+            if let (Some(index), Some(direction)) = (field.index(cell), direction) {
+                field.arrows[index] = Arrow::new(direction);
             }
-        }
-        for cell in reached {
-            self.distances[cell] = f32::INFINITY;
         }
         field
     }
-
-    /// Fills in the distances and returns the cells that have one. The goal comes first.
-    fn spread_wave(&mut self, goal: usize, reach: f32) -> Vec<usize> {
-        self.distances[goal] = 0.0;
-        let mut reached = vec![goal];
-        // One step adds at most one cell of distance, so two rings of the wave are enough.
-        let mut ring = vec![goal];
-        let mut next_ring = Vec::new();
-        let mut ring_end = 1.0;
-        while !ring.is_empty() {
-            while let Some(cell) = ring.pop() {
-                for neighbour in self.map.open_neighbours(cell) {
-                    let distance = distance_from_neighbours(self.map, &self.distances, neighbour);
-                    let known = self.distances[neighbour];
-                    if distance < known && distance <= reach {
-                        if known.is_infinite() {
-                            reached.push(neighbour);
-                        }
-                        self.distances[neighbour] = distance;
-                        let is_in_this_ring = distance < ring_end;
-                        if is_in_this_ring {
-                            &mut ring
-                        } else {
-                            &mut next_ring
-                        }
-                        .push(neighbour);
-                    }
-                }
-            }
-            std::mem::swap(&mut ring, &mut next_ring);
-            ring_end += 1.0;
-        }
-        reached
-    }
-}
-
-/// Solves the equation of a straight wave front, so that ways may run at any angle and not only
-/// along the rows of cells.
-fn distance_from_neighbours(map: &WalkMap, distances: &[f32], cell: usize) -> f32 {
-    let [east, north, west, south] = neighbour_distances(map, distances, cell);
-    let (x, y) = (east.min(west), north.min(south));
-    let difference = x - y;
-    if difference.abs() < 1.0 {
-        (x + y + (2.0 - difference * difference).sqrt()) / 2.0
-    } else {
-        x.min(y) + 1.0
-    }
-}
-
-fn arrow(map: &WalkMap, distances: &[f32], cell: usize) -> Arrow {
-    let here = distances[cell];
-    let [east, north, west, south] = neighbour_distances(map, distances, cell);
-    // Only neighbours closer to the goal count, so an arrow never points into a house.
-    let gain = |distance: f32| (here - distance).max(0.0);
-    let along = |positive: f32, negative: f32| {
-        if positive < negative {
-            gain(positive)
-        } else {
-            -gain(negative)
-        }
-    };
-    Arrow::new(Vec2::new(along(east, west), along(north, south)))
-}
-
-fn neighbour_distances(map: &WalkMap, distances: &[f32], cell: usize) -> [f32; 4] {
-    let neighbours = map.grid().neighbours(cell);
-    neighbours.map(|neighbour| neighbour.map_or(f32::INFINITY, |next| distances[next]))
 }
 
 #[cfg(test)]
@@ -170,6 +100,7 @@ mod tests {
     use super::*;
     use crate::city::CityMap;
     use crate::city::tests_support::{block, empty_city};
+    use crate::grid::CELL;
 
     fn way(map: &WalkMap, goal: Vec2, reach: f32) -> FlowField {
         WayFinder::new(map).find(map.open_cell_at(goal).unwrap(), reach)

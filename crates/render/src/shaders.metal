@@ -18,12 +18,14 @@ struct Scene {
 struct Dot {
     packed_float3 start;
     packed_float3 end;
+    uint look;
 };
 
 // Must match `DotStyle` in dots.rs.
 struct DotStyle {
     float4 eye;
-    float4 color;
+    float4 colors[3];
+    float4 cloud;
     float progress;
     float pixels_per_metre;
     float person_width;
@@ -31,6 +33,8 @@ struct DotStyle {
     float far_pixels;
     float shrink_distance;
     float depth_margin;
+    float glow_width;
+    float glow_strength;
 };
 
 struct DotPoint {
@@ -77,11 +81,8 @@ fragment float4 shadow_fragment() {
     return SHADOW;
 }
 
-vertex DotPoint dot_vertex(uint index [[vertex_id]],
-                           constant Dot *dots [[buffer(0)]],
-                           constant Scene &scene [[buffer(1)]],
-                           constant DotStyle &style [[buffer(2)]]) {
-    float3 place = mix(float3(dots[index].start), float3(dots[index].end), style.progress);
+static DotPoint dot_point(Dot dot, constant Scene &scene, constant DotStyle &style) {
+    float3 place = mix(float3(dot.start), float3(dot.end), style.progress);
     DotPoint out;
     out.position = scene.view_projection * float4(place, 1.0);
 
@@ -93,7 +94,7 @@ vertex DotPoint dot_vertex(uint index [[vertex_id]],
     out.diameter = max(real, smallest);
     // One more pixel leaves room for the soft edge.
     out.size = out.diameter + 1.0;
-    out.color = style.color.rgb;
+    out.color = style.colors[dot.look].rgb;
 
     // A far dot is wider than a street. Its depth is taken closer to the camera,
     // so that the houses beside the street do not cut it.
@@ -104,8 +105,37 @@ vertex DotPoint dot_vertex(uint index [[vertex_id]],
     return out;
 }
 
+vertex DotPoint dot_vertex(uint index [[vertex_id]],
+                           constant Dot *dots [[buffer(0)]],
+                           constant Scene &scene [[buffer(1)]],
+                           constant DotStyle &style [[buffer(2)]]) {
+    return dot_point(dots[index], scene, style);
+}
+
 fragment float4 dot_fragment(DotPoint in [[stage_in]], float2 corner [[point_coord]]) {
     float from_center = length(corner - 0.5) * (in.diameter + 1.0);
     float opacity = saturate(in.diameter * 0.5 + 0.5 - from_center);
     return float4(in.color, opacity);
+}
+
+// The glow is hidden exactly like its dot, only the point is wider.
+vertex DotPoint glow_vertex(uint index [[vertex_id]],
+                            constant Dot *dots [[buffer(0)]],
+                            constant Scene &scene [[buffer(1)]],
+                            constant DotStyle &style [[buffer(2)]]) {
+    DotPoint out = dot_point(dots[index], scene, style);
+    out.size = out.diameter * style.glow_width;
+    return out;
+}
+
+// Brightens what is below towards the cloud colour and never darkens it, so that however many
+// glows overlap, houses that are brighter than the cloud stay as they were.
+fragment float4 glow_fragment(float2 corner [[point_coord]],
+                              float4 below [[color(0)]],
+                              constant DotStyle &style [[buffer(2)]]) {
+    // 0 in the middle of the point, 1 at its edge.
+    float from_center = length(corner - 0.5) * 2.0;
+    float fade = saturate(1.0 - from_center * from_center);
+    float3 lit = max(below.rgb, style.cloud.rgb);
+    return float4(mix(below.rgb, lit, style.glow_strength * fade * fade), below.a);
 }

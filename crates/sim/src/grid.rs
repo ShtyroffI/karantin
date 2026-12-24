@@ -48,6 +48,17 @@ impl Grid {
         [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y].map(|step| self.index(position + step))
     }
 
+    /// Steps from a cell to the cells to the east, north, west and south. Much faster than
+    /// `neighbours`, but wrong for cells on the edge of the map.
+    pub fn steps_to_neighbours(&self) -> [isize; 4] {
+        let row = self.columns as isize;
+        [1, row, -1, -row]
+    }
+
+    pub fn is_on_edge(&self, cell: usize) -> bool {
+        self.neighbours(cell).contains(&None)
+    }
+
     /// The cells of a square around the point, those outside the map left out.
     pub fn cells_around(&self, point: Vec2, reach: f32) -> impl Iterator<Item = usize> {
         let low = self.column_and_row(point - reach).max(IVec2::ZERO);

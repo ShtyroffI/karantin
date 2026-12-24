@@ -28,10 +28,10 @@ impl Neighbours {
         }
     }
 
-    /// Must be called after people have moved.
-    pub fn update(&mut self, positions: impl ExactSizeIterator<Item = Vec2> + Clone) {
+    /// Takes numbers of people and their positions. Must be called after they have moved.
+    pub fn update(&mut self, people: impl Iterator<Item = (usize, Vec2)> + Clone) {
         self.starts.fill(0);
-        for position in positions.clone() {
+        for (_, position) in people.clone() {
             let list = list(self.square(position));
             self.starts[list] += 1;
         }
@@ -41,8 +41,8 @@ impl Neighbours {
             *start = end;
         }
         // Every start now points to the end of its list and moves back with each member.
-        self.members.resize(positions.len(), Member::default());
-        for (index, position) in positions.enumerate() {
+        self.members.resize(end as usize, Member::default());
+        for (index, position) in people {
             let square = self.square(position);
             let place = &mut self.starts[list(square)];
             *place -= 1;
@@ -54,7 +54,7 @@ impl Neighbours {
         }
     }
 
-    /// Calls `visit` with the index and position of everyone closer than the reach,
+    /// Calls `visit` with the number and position of everyone closer than the reach,
     /// including the one who stands at `position`.
     pub fn for_each_near(&self, position: Vec2, mut visit: impl FnMut(usize, Vec2)) {
         let middle = self.square(position);
@@ -98,7 +98,7 @@ mod tests {
             .map(|_| Vec2::new(coordinate(), coordinate()))
             .collect();
         let mut neighbours = Neighbours::new(2.0);
-        neighbours.update(positions.iter().copied());
+        neighbours.update(positions.iter().copied().enumerate());
 
         for &position in &positions {
             let mut found = Vec::new();

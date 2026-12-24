@@ -10,11 +10,13 @@ use winit::keyboard::KeyCode;
 /// Shown to the player. Keep in step with the code below.
 pub const HELP: &str = "\
 WASD или стрелки: двигать карту
-Мышь с зажатой кнопкой: тянуть карту
+Левая кнопка мыши: тянуть карту
 Колесо или два пальца: приблизить
 Правая кнопка: позвать жителей в точку
 Q и E: повернуть
-R и F: наклонить";
+R и F: наклонить
+Пробел: пауза
+1, 2, 3: скорость x1, x2, x4";
 
 /// Part of the camera distance passed per second.
 const SLIDE_SPEED: f32 = 0.7;

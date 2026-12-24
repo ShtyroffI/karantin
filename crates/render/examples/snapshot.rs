@@ -2,15 +2,17 @@
 //!
 //! `cargo run --release -p render --example snapshot -- MAP OUTPUT PEOPLE STEPS [EAST NORTH DISTANCE HEADING TILT]`
 //!
-//! STEPS is how long the people walk before the picture, 20 steps are one second.
+//! STEPS is how long the city lives before the picture, 20 steps are one second.
+//! The outbreak starts after ten seconds.
 
 use std::error::Error;
 use std::{env, fs};
 
 use glam::Vec2;
-use render::{Camera, Dot, PixelSize, Renderer, Snapshot};
+use render::{Camera, Dot, DotLook, PixelSize, Renderer, Snapshot};
 use sim::city::CityMap;
 use sim::crowd::Crowd;
+use sim::person::Health;
 
 const SIZE: PixelSize = PixelSize {
     width: 2560,
@@ -31,13 +33,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     let dots: Vec<Dot> = crowd
         .people()
         .iter()
-        .map(|person| Dot::new(person.previous_position, person.position))
+        .map(|person| Dot::new(person.position, person.position, look(person.health)))
         .collect();
     let mut renderer = Renderer::new(&city)?;
     renderer.set_dots(&dots)?;
 
     fs::write(output, bmp(&renderer.snapshot(SIZE, &camera, 1.0)?)?)?;
     Ok(())
+}
+
+fn look(health: Health) -> DotLook {
+    match health {
+        Health::Healthy => DotLook::Healthy,
+        Health::Bitten => DotLook::Bitten,
+        Health::Zombie => DotLook::Zombie,
+    }
 }
 
 fn camera(city: &CityMap, view: &[String]) -> Result<Camera, Box<dyn Error>> {

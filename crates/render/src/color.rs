@@ -12,6 +12,11 @@ pub const FORTRESS_WALL: Vec3 = rgb(0xa5503c);
 pub const BRIDGE_SIDE: Vec3 = rgb(0x6d7683);
 /// Slightly warm white. The sun does not light people, so that they read everywhere.
 pub const PERSON: Vec3 = rgb(0xf7f3ea);
+pub const BITTEN: Vec3 = rgb(0xffc62e);
+pub const ZOMBIE: Vec3 = rgb(0x54ff3d);
+/// What the ground under a dense group of zombies glows up to. Darker than houses and people,
+/// so that the glow leaves them readable.
+pub const ZOMBIE_CLOUD: Vec3 = rgb(0x37b02a);
 
 pub const fn road(kind: RoadKind) -> Vec3 {
     match kind {

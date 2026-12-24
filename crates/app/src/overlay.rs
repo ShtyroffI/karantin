@@ -1,17 +1,50 @@
 //! Text and buttons over the city, drawn by macOS in its own font.
 
+use std::fmt;
+
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{NSArray, NSPoint, NSPointInRect, NSString};
+use sim::crowd::Census;
+
+use crate::world_clock::Speed;
 
 const MARGIN: f64 = 14.0;
 const PADDING: f64 = 9.0;
 const CORNER_RADIUS: f64 = 8.0;
 const FONT_SIZE: f64 = 13.0;
 
+/// Everything in the corner of the window.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Status {
+    pub frame_rate: u32,
+    pub census: Census,
+    /// `None` during a pause.
+    pub speed: Option<Speed>,
+}
+
+impl fmt::Display for Status {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        let Census {
+            healthy,
+            bitten,
+            zombies,
+        } = self.census;
+        let speed = self.speed.map_or("пауза".to_string(), |speed| {
+            format!("скорость x{}", speed.factor())
+        });
+        write!(
+            formatter,
+            "{speed}\nздоровых: {healthy}\nукушенных: {bitten}\nзомби: {zombies}\n{} кадров/с",
+            self.frame_rate
+        )
+    }
+}
+
 pub struct Overlay {
     status: Retained<NSTextField>,
+    shown: Option<Status>,
     info_button: Retained<NSButton>,
     info: Retained<NSVisualEffectView>,
     panels: [Retained<NSVisualEffectView>; 3],
@@ -52,15 +85,18 @@ impl Overlay {
         ]);
         Some(Self {
             status,
+            shown: None,
             info_button,
             panels: [status_panel, info_button_panel, info.clone()],
             info,
         })
     }
 
-    pub fn show_status(&self, frames_per_second: u32, people: usize) {
-        let label = format!("{frames_per_second} кадров/с\nжителей: {people}");
-        self.status.setStringValue(&NSString::from_str(&label));
+    pub fn show_status(&mut self, status: Status) {
+        if self.shown.replace(status) != Some(status) {
+            let label = NSString::from_str(&status.to_string());
+            self.status.setStringValue(&label);
+        }
     }
 
     /// Tells whether a point of the window, in macOS units from the top left, is under a panel.
@@ -143,4 +179,32 @@ fn toggle_button(
 
 fn activate(constraints: &[Retained<NSLayoutConstraint>]) {
     NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(constraints));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_tells_the_speed_and_who_is_left() {
+        let status = Status {
+            frame_rate: 60,
+            census: Census {
+                healthy: 3,
+                bitten: 2,
+                zombies: 1,
+            },
+            speed: Some(Speed::Quadruple),
+        };
+        let paused = Status {
+            speed: None,
+            ..status
+        };
+
+        assert_eq!(
+            status.to_string(),
+            "скорость x4\nздоровых: 3\nукушенных: 2\nзомби: 1\n60 кадров/с"
+        );
+        assert!(paused.to_string().starts_with("пауза\n"));
+    }
 }

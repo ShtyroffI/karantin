@@ -40,8 +40,8 @@ pub struct Measurement {
 }
 
 impl Measurement {
-    pub fn add_world_step(&mut self, time: Duration) {
-        self.world_steps.push(time);
+    pub fn add_world_steps(&mut self, times: Vec<Duration>) {
+        self.world_steps.extend(times);
     }
 
     pub fn add(&mut self, frame: Duration, video_chip: Option<Duration>) {
@@ -49,7 +49,8 @@ impl Measurement {
         self.video_chip.extend(video_chip);
     }
 
-    pub fn report(mut self) -> String {
+    /// `asked_steps` is how many steps the city should make in a second.
+    pub fn report(mut self, asked_steps: u32) -> String {
         self.frames.sort();
         self.video_chip.sort();
         self.world_steps.sort();
@@ -58,7 +59,8 @@ impl Measurement {
         format!(
             "frames: {}\naverage: {rate:.1} per second\nframe time: median {:.2?}, 99% within {:.2?}\n\
              video chip, {} frames: median {:.2?}, 99% within {:.2?}\n\
-             world, {} steps: median {:.2?}, 99% within {:.2?}",
+             world, {} steps: median {:.2?}, 99% within {:.2?}\n\
+             city time: {:.0}% of the chosen speed",
             self.frames.len(),
             percentile(&self.frames, 50),
             percentile(&self.frames, 99),
@@ -68,6 +70,10 @@ impl Measurement {
             self.world_steps.len(),
             percentile(&self.world_steps, 50),
             percentile(&self.world_steps, 99),
+            self.world_steps.len() as f64
+                / total.as_secs_f64().max(f64::EPSILON)
+                / f64::from(asked_steps.max(1))
+                * 100.0,
         )
     }
 }
@@ -97,6 +103,6 @@ mod tests {
 
     #[test]
     fn empty_measurement_has_a_report() {
-        assert!(Measurement::default().report().contains("frames: 0"));
+        assert!(Measurement::default().report(20).contains("frames: 0"));
     }
 }
