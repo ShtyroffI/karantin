@@ -1,0 +1,11 @@
+[package]
+name = "sim"
+description = "Game rules and the city model. Knows nothing about graphics, windows or files."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
