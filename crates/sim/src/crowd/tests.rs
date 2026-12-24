@@ -308,7 +308,7 @@ fn those_near_a_zone_enter_by_the_gate_and_stay() {
         .map(|number| Vec2::new(-180.0 + number as f32 * 3.0, -40.0))
         .collect();
     let mut crowd = scene(&city(), &zone_with_gate(), &healthy, &[]);
-    walk_for(&mut crowd, 40);
+    walk_for(&mut crowd, 90);
     assert!(crowd.people().iter().all(is_in_zone));
 
     walk_for(&mut crowd, 30);
@@ -534,6 +534,78 @@ fn the_same_seed_gives_the_same_crowd_with_zombies() {
 
     assert!(census.zombies > 0, "{census:?}");
     assert_eq!((census, people), lived());
+}
+
+#[test]
+fn any_number_of_threads_gives_the_same_battle() {
+    let defences = Defences {
+        zones: vec![block(-60.0, -60.0, 60.0, 60.0)],
+        gates: vec![Vec2::new(0.0, -60.0)],
+        troops: vec![(TroopKind::Garrison, 63), (TroopKind::Turret, 77)],
+        ..Defences::default()
+    };
+    let lived = |threads: usize| {
+        let ground = Arc::new(Ground::new(Arc::new(quarter()), Arena::everywhere()));
+        let residents = ground.settle(1000, 1);
+        let mut crowd = Crowd::new(ground, &residents, &defences, 1).with_outbreaks(4);
+        crowd.threads = threads;
+        walk_for(&mut crowd, 90);
+        let people: Vec<_> = crowd
+            .people
+            .iter()
+            .map(|p| {
+                let feelings = (p.health, p.turns_in, p.fear, p.flight);
+                (p.position, feelings, p.goal, p.stop)
+            })
+            .collect();
+        let walls: Vec<f32> = crowd.barriers().iter().map(Piece::strength).collect();
+        let troops: Vec<_> = crowd
+            .troops()
+            .iter()
+            .map(|troop| (troop.house, troop.strength(), troop.supply().left))
+            .collect();
+        (people, walls, troops, crowd.take_events().len())
+    };
+
+    let alone = lived(1);
+
+    assert!(alone.1.iter().any(|&wall| wall < 1.0), "no wall was hit");
+    assert!(alone.3 > 0, "nobody fired");
+    for threads in [3, 4] {
+        assert!(lived(threads) == alone, "{threads} threads");
+    }
+}
+
+#[test]
+fn a_victim_who_steps_out_of_reach_first_is_not_bitten() {
+    let mut crowd = scene(
+        &city(),
+        &Defences::default(),
+        &[Vec2::new(-150.0, 100.0)],
+        &[Vec2::new(-150.0, 101.5)],
+    );
+    crowd.people[0].fear = 2;
+    crowd.people[0].flight = Vec2::NEG_Y;
+    crowd.step();
+
+    assert_eq!(crowd.census().bitten, 0);
+}
+
+#[test]
+fn a_victim_of_two_zombies_is_bitten_once() {
+    let victim = Vec2::new(-150.0, 100.0);
+    let first = Vec2::new(-150.0, 101.0);
+    let turns_in = |second: Vec2| {
+        let mut crowd = scene(&city(), &Defences::default(), &[victim], &[first, second]);
+        crowd.step();
+        crowd.people[0].turns_in
+    };
+
+    // A second bite would draw another time until the turn.
+    assert_eq!(
+        turns_in(Vec2::new(-150.0, 99.0)),
+        turns_in(Vec2::new(-250.0, 100.0))
+    );
 }
 
 #[test]

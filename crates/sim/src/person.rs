@@ -13,6 +13,7 @@ pub enum Health {
     Dead,
 }
 
+#[derive(Clone, Copy)]
 pub struct Person {
     /// Metres from the map centre, `z` is the height of the ground under the feet.
     pub position: Vec3,

@@ -2,7 +2,7 @@
 
 use glam::Vec2;
 
-use super::{Crowd, STEPS_PER_SECOND};
+use super::{Crowd, Deed, STEPS_PER_SECOND};
 use crate::flow_field::FlowField;
 use crate::grid::CELL;
 use crate::person::{Goal, Health, Person};
@@ -24,42 +24,41 @@ const SMALLEST_AGREEMENT: f32 = 0.5;
 const STEPS_OF_FEAR: u32 = 4 * STEPS_PER_SECOND;
 
 impl Crowd {
-    pub(super) fn resident_step(&mut self, index: usize) -> Vec2 {
-        let position = self.people[index].ground();
+    pub(super) fn resident_step(&self, person: &mut Person) -> (Vec2, Option<Deed>) {
+        let position = person.ground();
         let Some(cell) = self.map.open_cell_at(position) else {
-            return Vec2::ZERO;
+            return (Vec2::ZERO, None);
         };
-        self.notice_the_zone(index, cell);
+        let new_goal = self.notice_the_zone(person, cell);
         if self.hunt.is_dangerous(position, cell) {
-            self.people[index].fear = STEPS_OF_FEAR;
+            person.fear = STEPS_OF_FEAR;
         }
-        if self.people[index].fear == 0 {
-            return self.walk(index) * self.people[index].walking_speed;
+        if person.fear == 0 {
+            let (direction, deed) = self.walk(person);
+            return (direction * person.walking_speed, new_goal.or(deed));
         }
-        let direction = self.way_to_safety(index, cell);
-        let person = &mut self.people[index];
+        let direction = self.way_to_safety(person, cell);
         person.fear -= 1;
         person.flight = direction;
-        direction * person.running_speed
+        (direction * person.running_speed, new_goal)
     }
 
     /// Those who are near a zone go there, and those who have come in choose a place inside.
-    fn notice_the_zone(&mut self, index: usize, cell: usize) {
+    fn notice_the_zone(&self, person: &mut Person, cell: usize) -> Option<Deed> {
         let is_inside = self.surroundings.is_inside(cell);
-        let person = &self.people[index];
-        let goal = person.goal;
         let is_guest = is_inside && person.health == Health::Healthy;
-        if is_guest && !matches!(goal, Goal::Room(_)) {
-            self.choose_goal(index);
-        } else if !is_inside && goal != Goal::Zone && self.surroundings.hears(cell) {
-            self.people[index].goal = Goal::Zone;
+        if is_guest && !matches!(person.goal, Goal::Room(_)) {
+            return Some(Deed::ChooseGoal);
         }
+        if !is_inside && self.surroundings.hears(cell) {
+            person.goal = Goal::Zone;
+        }
+        None
     }
 
     /// The way to the zone, if it does not lead to the zombies. Otherwise just away from them.
     /// Those who have lost sight of the zombies or are surrounded keep running as before.
-    fn way_to_safety(&self, index: usize, cell: usize) -> Vec2 {
-        let person = &self.people[index];
+    fn way_to_safety(&self, person: &Person, cell: usize) -> Vec2 {
         let away = self
             .hunt
             .way_to_zombie(&self.map, cell)
@@ -123,14 +122,11 @@ impl Crowd {
     }
 
     /// The direction to the goal.
-    pub(super) fn walk(&mut self, index: usize) -> Vec2 {
-        let person = &self.people[index];
+    pub(super) fn walk(&self, person: &Person) -> (Vec2, Option<Deed>) {
         let direction = self.direction(person).filter(|_| !self.has_arrived(person));
         // Whoever has lost the way needs a new goal just like those who have arrived.
-        if direction.is_none() {
-            self.choose_goal(index);
-        }
-        direction.unwrap_or(Vec2::ZERO)
+        let new_goal = direction.is_none().then_some(Deed::ChooseGoal);
+        (direction.unwrap_or(Vec2::ZERO), new_goal)
     }
 
     fn has_arrived(&self, person: &Person) -> bool {

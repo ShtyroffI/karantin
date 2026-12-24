@@ -2,6 +2,7 @@
 //! zombies hunt them, soldiers shoot at zombies.
 
 mod aftermath;
+mod movement;
 mod residents;
 #[cfg(test)]
 mod tests;
@@ -13,6 +14,7 @@ use std::sync::Arc;
 pub use aftermath::Aftermath;
 
 use glam::{Vec2, Vec3};
+use movement::{Deed, Thought};
 
 use crate::barriers::{Barriers, Piece};
 use crate::defences::{Defences, Edge};
@@ -85,6 +87,10 @@ pub struct Crowd {
     places: Places,
     rooms: Vec<Place>,
     people: Vec<Person>,
+    /// Everybody after the step and what each of them does, kept for its memory.
+    thoughts: Vec<Thought>,
+    /// How many think at once. The battle is the same with any number.
+    threads: usize,
     neighbours: Neighbours,
     healthy: Neighbours,
     hunt: Hunt,
@@ -116,6 +122,8 @@ impl Crowd {
             army: Army::default(),
             zone_edges: defences.zone_edges().collect(),
             people: Vec::new(),
+            thoughts: Vec::new(),
+            threads: (residents.len() / movement::SMALLEST_RUN).clamp(1, movement::MOST_THREADS),
             neighbours: Neighbours::new(PERSONAL_SPACE),
             healthy: Neighbours::new(zombies::ATTACK_REACH),
             events: Vec::new(),
@@ -187,11 +195,7 @@ impl Crowd {
     pub fn step(&mut self) {
         self.spread_infection();
         self.look_around();
-        for index in 0..self.people.len() {
-            if self.people[index].health != Health::Dead {
-                self.move_person(index);
-            }
-        }
+        self.move_everybody();
         self.fight();
         self.steps = self.steps.wrapping_add(1);
     }
@@ -328,17 +332,6 @@ impl Crowd {
         }
     }
 
-    fn move_person(&mut self, index: usize) {
-        let push = self.push(index);
-        let own_step = match self.people[index].health {
-            Health::Zombie => self.hunting_step(index),
-            Health::Healthy | Health::Bitten | Health::Dead => self.resident_step(index),
-        };
-        let person = &mut self.people[index];
-        let walker = person.walker();
-        person.position = shifted(&self.map, walker, person.position, own_step + push);
-    }
-
     /// Soldiers shoot, and the houses that zombies have taken fall silent.
     fn fight(&mut self) {
         let events = self.army.fight(
@@ -350,26 +343,6 @@ impl Crowd {
         self.events.extend(events);
         self.army.bury();
     }
-
-    /// Keeps people from standing on each other.
-    fn push(&self, index: usize) -> Vec2 {
-        let position = self.people[index].ground();
-        let mut push = Vec2::ZERO;
-        self.neighbours
-            .for_each_near(position, |other, other_position| {
-                if other != index {
-                    let away = position - other_position;
-                    let overlap = PERSONAL_SPACE - away.length();
-                    push += away.try_normalize().unwrap_or(own_direction(index)) * overlap;
-                }
-            });
-        let push = (push * PUSH).clamp_length_max(PERSONAL_SPACE / 2.0);
-        if push.length() < SMALLEST_PUSH {
-            Vec2::ZERO
-        } else {
-            push
-        }
-    }
 }
 
 fn nearest_place(places: &[Place], point: Vec2, cell: usize) -> Option<usize> {
@@ -377,21 +350,4 @@ fn nearest_place(places: &[Place], point: Vec2, cell: usize) -> Option<usize> {
     (0..places.len())
         .filter(|&place| places[place].way.direction(cell).is_some())
         .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
-}
-
-/// Moves along each axis separately: whoever meets a wall slides along it and never enters it.
-fn shifted(map: &WalkMap, walker: Walker, position: Vec3, shift: Vec2) -> Vec3 {
-    let mut end = position;
-    for step in [Vec2::new(shift.x, 0.0), Vec2::new(0.0, shift.y)] {
-        let next = end.truncate() + step;
-        if let Some(cell) = map.cell_for(walker, next) {
-            end = next.extend(map.height(cell));
-        }
-    }
-    end
-}
-
-/// Two people at one point need different directions to part.
-fn own_direction(index: usize) -> Vec2 {
-    Vec2::from_angle(index as f32)
 }

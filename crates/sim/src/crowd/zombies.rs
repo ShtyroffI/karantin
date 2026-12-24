@@ -2,9 +2,9 @@
 
 use glam::Vec2;
 
-use super::{CLOCK_STEP, Crowd, STEP_TIME};
+use super::{Crowd, Deed, STEP_TIME};
 use crate::grid::CELL;
-use crate::person::Health;
+use crate::person::{Health, Person};
 use crate::walk_map::Walker;
 
 /// All zombies march to far survivors at one speed, so that they stay a horde.
@@ -17,23 +17,29 @@ const BITE_REACH: f32 = 1.6;
 /// Closer than this zombies run straight at people, in metres.
 pub(super) const ATTACK_REACH: f32 = 8.0;
 
+impl Person {
+    /// Whether a zombie here can bite somebody at `place`.
+    pub(super) fn reaches(&self, place: Vec2) -> bool {
+        self.ground().distance(place) <= BITE_REACH
+    }
+}
+
 impl Crowd {
     /// Runs to the people in sight and bites them. Breaks walls and storms houses with soldiers
     /// on the way. Without prey in sight marches to the nearest survivors, however far.
-    pub(super) fn hunting_step(&mut self, index: usize) -> Vec2 {
+    pub(super) fn hunting_step(&self, person: &Person) -> (Vec2, Option<Deed>) {
         const MARCH: f32 = ZOMBIE_MARCH * STEP_TIME;
-        let position = self.people[index].ground();
-        let run = self.people[index].running_speed * ZOMBIE_HASTE;
+        let position = person.ground();
+        let run = person.running_speed * ZOMBIE_HASTE;
         if self.hunt.sees_people(position) {
             if let Some(victim) = self.nearest_healthy(position) {
-                let to_victim = self.people[victim].ground() - position;
-                if to_victim.length() <= BITE_REACH {
-                    self.infect(victim, index);
-                }
-                return to_victim.clamp_length_max(run);
+                let victim_place = self.people[victim].ground();
+                let to_victim = victim_place - position;
+                let bite = person.reaches(victim_place).then_some(Deed::Bite(victim));
+                return (to_victim.clamp_length_max(run), bite);
             }
-            if self.storm(position) {
-                return Vec2::ZERO;
+            if let Some(troop) = self.troop_beside(position) {
+                return (Vec2::ZERO, Some(Deed::Storm(troop)));
             }
         }
         let cell = self.map.open_cell_at(position);
@@ -43,14 +49,19 @@ impl Crowd {
             .map(|direction| direction * run)
             .or_else(|| to_far().map(|direction| direction * MARCH));
         if let Some(step) = step {
-            self.break_through(position, step.normalize_or_zero());
-            return step;
+            let piece = self.piece_ahead(position, step.normalize_or_zero());
+            return (step, piece.map(Deed::Break));
         }
-        self.walk(index) * self.people[index].walking_speed
+        let (direction, deed) = self.walk(person);
+        (direction * person.walking_speed, deed)
     }
 
     /// Whoever is caught in a gate falls out of it, or the gate would keep them forever.
-    fn infect(&mut self, victim: usize, zombie: usize) {
+    pub(super) fn infect(&mut self, victim: usize, zombie: usize) {
+        // Another zombie may have been faster in this step.
+        if self.people[victim].health != Health::Healthy {
+            return;
+        }
         self.bite(victim);
         let place = self.people[victim].ground();
         if self.map.cell_for(Walker::Infected, place).is_none() {
@@ -65,9 +76,7 @@ impl Crowd {
         self.healthy.for_each_near(position, |index, _| {
             let person = &self.people[index];
             let distance = person.ground().distance(position);
-            // Another zombie may have been faster in this step.
-            if person.health == Health::Healthy
-                && distance < smallest_distance
+            if distance < smallest_distance
                 && self
                     .map
                     .is_way_open(Walker::Infected, position, person.ground())
@@ -79,22 +88,16 @@ impl Crowd {
         nearest
     }
 
-    /// Works on the door of the house with soldiers beside the zombie. `false` without one.
-    fn storm(&mut self, position: Vec2) -> bool {
-        let Some(cell) = self.map.open_cell_at(position) else {
-            return false;
-        };
+    /// The house with soldiers whose door is beside the zombie.
+    fn troop_beside(&self, position: Vec2) -> Option<usize> {
+        let cell = self.map.open_cell_at(position)?;
         let is_beside = |doorstep: &[usize]| doorstep.binary_search(&cell).is_ok();
         let troops = self.army.troops();
-        let Some(troop) = troops.iter().position(|troop| is_beside(troop.doorstep())) else {
-            return false;
-        };
-        self.army.hit(troop, CLOCK_STEP);
-        true
+        troops.iter().position(|troop| is_beside(troop.doorstep()))
     }
 
-    /// Works on the wall right in front of the zombie, if there is one.
-    fn break_through(&mut self, position: Vec2, direction: Vec2) {
+    /// The piece of wall right in front of the zombie, if there is one.
+    fn piece_ahead(&self, position: Vec2, direction: Vec2) -> Option<usize> {
         let ahead = direction * CELL;
         // A zombie at a corner touches the wall only with a side.
         let steps = [
@@ -103,14 +106,9 @@ impl Crowd {
             Vec2::new(0.0, ahead.y),
             ahead * 2.0,
         ];
-        let piece = steps.into_iter().find_map(|step| {
+        steps.into_iter().find_map(|step| {
             let cell = self.map.grid().cell_at(position + step)?;
             self.barriers.piece_at(cell)
-        });
-        if let Some(piece) = piece
-            && self.barriers.hit(&mut self.map, piece, CLOCK_STEP)
-        {
-            self.surroundings.find_way_in(&self.map);
-        }
+        })
     }
 }
