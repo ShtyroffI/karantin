@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use glam::Vec2;
 
-use crate::defences::{Defences, Edge, GATE_LENGTH, ON_WALL};
+use crate::defences::{Defences, Edge, GATE_LENGTH, ON_WALL, WornPiece};
 pub use crate::walk_map::Barrier;
 use crate::walk_map::WalkMap;
 
@@ -49,13 +49,8 @@ pub struct Barriers {
 impl Barriers {
     /// Builds all walls and gates on the map.
     pub fn new(map: &mut WalkMap, defences: &Defences) -> Self {
-        let (gates, walls): (Vec<Piece>, Vec<Piece>) = defences
-            .edges()
-            .enumerate()
-            .flat_map(|(wall, edge)| {
-                let parts = pieces(edge, &defences.gates).into_iter();
-                parts.map(move |piece| Piece { wall, ..piece })
-            })
+        let (gates, walls): (Vec<Piece>, Vec<Piece>) = planned(defences)
+            .into_iter()
             .partition(|piece| piece.kind == Barrier::Gate);
         let mut barriers = Self {
             pieces: Vec::new(),
@@ -70,6 +65,17 @@ impl Barriers {
 
     pub fn pieces(&self) -> &[Piece] {
         &self.pieces
+    }
+
+    /// The pieces that are not whole any more.
+    pub fn wear(&self) -> Vec<WornPiece> {
+        let worn = self.pieces.iter().filter(|piece| piece.strength() < 1.0);
+        worn.map(|piece| WornPiece {
+            edge: piece.edge,
+            kind: piece.kind,
+            strength: piece.strength(),
+        })
+        .collect()
     }
 
     /// The piece that holds this cell now.
@@ -111,6 +117,10 @@ impl Barriers {
 
     /// Cells inside houses and water need no barrier. A cell is held by the first piece on it.
     fn build(&mut self, map: &mut WalkMap, mut piece: Piece) {
+        if !piece.is_standing() {
+            self.pieces.push(piece);
+            return;
+        }
         let grid = *map.grid();
         let path = [piece.edge.start, piece.edge.end];
         grid.for_cells_on_path(&path, THICKNESS, |cell| {
@@ -125,6 +135,33 @@ impl Barriers {
         });
         self.pieces.push(piece);
     }
+}
+
+/// All walls and gates cut into pieces, as worn as they are: a piece is as weak as the weakest
+/// worn one whose middle lies on it.
+pub fn planned(defences: &Defences) -> Vec<Piece> {
+    let walls = defences.edges().enumerate();
+    walls
+        .flat_map(|(wall, edge)| {
+            // Only those of this wall, or long walls would take long to look through.
+            let worn: Vec<&WornPiece> = defences
+                .wear
+                .walls
+                .iter()
+                .filter(|worn| worn.lies_on(edge))
+                .collect();
+            let parts = pieces(edge, &defences.gates).into_iter();
+            parts.map(move |piece| {
+                let on_it = worn.iter().filter(|worn| worn.lies_on(piece.edge));
+                let left = on_it.fold(1.0, |left, worn| worn.strength.min(left));
+                Piece {
+                    wall,
+                    strength: left * piece.strength,
+                    ..piece
+                }
+            })
+        })
+        .collect()
 }
 
 fn strength_of(kind: Barrier) -> f32 {
@@ -186,6 +223,7 @@ mod tests {
     use crate::arena::Arena;
     use crate::city::tests_support::{block, empty_city};
     use crate::city::{Building, CityMap};
+    use crate::defences::Wear;
     use crate::walk_map::Walker;
 
     fn length(pieces: &[Piece], kind: Barrier) -> f32 {
@@ -327,5 +365,45 @@ mod tests {
 
         assert!(!map.is_open(cell));
         assert_eq!(barriers.piece_at(cell), None);
+    }
+
+    #[test]
+    fn worn_and_fallen_pieces_come_back_so_even_after_a_gate_is_added() {
+        let wall = Edge {
+            start: Vec2::new(-30.0, 0.0),
+            end: Vec2::new(30.0, 0.0),
+        };
+        let worn = |from: f32, strength| WornPiece {
+            edge: Edge {
+                start: Vec2::new(from, 0.0),
+                end: Vec2::new(from + 6.0, 0.0),
+            },
+            kind: Barrier::Wall,
+            strength,
+        };
+        let defences = Defences {
+            walls: vec![wall],
+            // Cuts the wall anew between the two worn places.
+            gates: vec![Vec2::new(1.0, 0.0)],
+            wear: Wear {
+                walls: vec![worn(-24.0, 0.0), worn(18.0, 0.25)],
+                troops: vec![],
+            },
+            ..Defences::default()
+        };
+        let mut map = WalkMap::new(&empty_city(200.0), Arena::everywhere());
+        let barriers = Barriers::new(&mut map, &defences);
+        let cell = |x| map.grid().cell_at(Vec2::new(x, 0.0)).unwrap();
+
+        assert!(map.is_open_for(Walker::Infected, cell(-21.0)), "fallen");
+        assert_eq!(barriers.piece_at(cell(-21.0)), None);
+        let weak = barriers.piece_at(cell(23.0)).unwrap();
+        assert!((barriers.pieces()[weak].strength() - 0.25).abs() < 0.01);
+        let strengths: Vec<f32> = barriers.wear().iter().map(|piece| piece.strength).collect();
+        assert_eq!(strengths, [0.0, 0.25]);
+        for worn in barriers.wear() {
+            let was = defences.wear.walls.iter().any(|old| old.lies_on(worn.edge));
+            assert!(was, "{worn:?}");
+        }
     }
 }

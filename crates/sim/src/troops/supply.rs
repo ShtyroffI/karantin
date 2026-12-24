@@ -97,6 +97,14 @@ impl Stock {
         }
     }
 
+    /// Only so many shots or crates are left from before.
+    pub fn keep(&mut self, left: u32) {
+        self.left = left.min(self.full);
+        if let Some(magazine) = &mut self.magazine {
+            magazine.loaded = magazine.size.min(self.left);
+        }
+    }
+
     /// Adds what a crate brings, up to the full supply.
     pub fn add(&mut self, shots: u32) {
         let was_empty = self.left == 0;
@@ -180,10 +188,7 @@ mod test_support {
     impl Stock {
         /// As if these shots had been fired.
         pub(in crate::troops) fn lose(&mut self, shots: u32) {
-            self.left -= shots;
-            if let Some(magazine) = &mut self.magazine {
-                magazine.loaded = magazine.loaded.min(self.left);
-            }
+            self.keep(self.left - shots);
         }
     }
 }

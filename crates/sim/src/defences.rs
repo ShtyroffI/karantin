@@ -2,6 +2,7 @@
 
 use glam::Vec2;
 
+use crate::barriers::Barrier;
 use crate::city::Area;
 use crate::troops::TroopKind;
 
@@ -20,6 +21,39 @@ pub struct Defences {
     pub gates: Vec<Vec2>,
     /// Troops and the numbers of their houses.
     pub troops: Vec<(TroopKind, usize)>,
+    /// What the battles so far have taken from all this.
+    pub wear: Wear,
+}
+
+/// Whatever is not listed is whole and full.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Wear {
+    pub walls: Vec<WornPiece>,
+    /// House numbers and what their troops still have: shots, or crates of a depot.
+    pub troops: Vec<(usize, u32)>,
+}
+
+/// A piece of a wall or a gate that zombies have damaged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WornPiece {
+    pub edge: Edge,
+    pub kind: Barrier,
+    /// Part of the strength that is left, 0 for a fallen piece.
+    pub strength: f32,
+}
+
+impl WornPiece {
+    /// Rounding of the coordinates, in metres.
+    const ON_LINE: f32 = 0.05;
+
+    pub fn middle(&self) -> Vec2 {
+        self.edge.at(self.edge.length() / 2.0)
+    }
+
+    /// Tells whether the middle of the piece is on this stretch of wall.
+    pub fn lies_on(&self, edge: Edge) -> bool {
+        edge.distance(self.middle()) < Self::ON_LINE
+    }
 }
 
 /// A straight piece of wall between two corners.

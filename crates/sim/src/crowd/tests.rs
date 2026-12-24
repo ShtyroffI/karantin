@@ -3,6 +3,7 @@ use crate::arena::Arena;
 use crate::city::CityMap;
 use crate::city::tests_support::{block, empty_city, road};
 use crate::city::{Area, BRIDGE_HEIGHT, Building, RoadLevel};
+use crate::defences::Wear;
 
 const RIVER: std::ops::Range<f32> = -30.0..30.0;
 
@@ -558,4 +559,61 @@ fn the_ways_change_after_a_wall_has_fallen() {
     crowd.barriers.hit(&mut crowd.map, piece, f32::INFINITY);
 
     assert!(is_in_danger(&mut crowd));
+}
+
+#[test]
+fn every_place_of_the_outbreak_infects_five_far_from_the_zones() {
+    let ground = Arc::new(Ground::new(Arc::new(quarter()), Arena::everywhere()));
+    let defences = Defences {
+        zones: vec![block(-60.0, -60.0, 60.0, 60.0)],
+        ..Defences::default()
+    };
+    let residents = ground.settle(1000, 1);
+    let mut crowd = Crowd::new(ground, &residents, &defences, 1).with_outbreaks(4);
+    for _ in 0..=STEPS_BEFORE_OUTBREAK {
+        crowd.step();
+    }
+
+    let bitten: Vec<&Person> = crowd
+        .people()
+        .iter()
+        .filter(|person| person.health == Health::Bitten)
+        .collect();
+    assert_eq!(bitten.len(), 4 * FIRST_INFECTED);
+    for person in bitten {
+        assert!(crowd.distance_from_zones(person.ground()) > OUTBREAK_DISTANCE * 0.8);
+    }
+}
+
+#[test]
+fn troops_start_with_what_was_left_and_the_aftermath_tells_it_again() {
+    let ground = Arc::new(Ground::new(Arc::new(city()), Arena::everywhere()));
+    let wear = Wear {
+        walls: vec![],
+        troops: vec![(0, 7)],
+    };
+    let defences = Defences {
+        troops: vec![(TroopKind::Turret, 0), (TroopKind::Depot, 1)],
+        wear: wear.clone(),
+        ..Defences::default()
+    };
+    let residents = ground.settle(10, 1);
+    let mut crowd = Crowd::new(ground, &residents, &defences, 1);
+    let supply = |troop: &Troop| (troop.supply().left, troop.supply().full);
+    assert_eq!(supply(&crowd.troops()[0]).0, 7);
+    let (left, full) = supply(&crowd.troops()[1]);
+    assert_eq!(left, full);
+    assert_eq!(crowd.aftermath(), None);
+
+    crowd.outbreak_in = None;
+    let aftermath = crowd.aftermath().unwrap();
+
+    assert_eq!(aftermath.wear, wear);
+    assert_eq!(aftermath.troops, defences.troops);
+    let places: Vec<Vec3> = crowd
+        .people()
+        .iter()
+        .map(|person| person.position)
+        .collect();
+    assert_eq!(aftermath.survivors, places);
 }

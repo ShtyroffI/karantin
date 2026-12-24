@@ -27,6 +27,16 @@ impl Army {
         is_free
     }
 
+    /// Troops of these houses have only this much of their supply left.
+    pub fn keep_supplies(&mut self, supplies: &[(usize, u32)]) {
+        for troop in &mut self.troops {
+            let kept = supplies.iter().find(|(house, _)| *house == troop.house);
+            if let Some(&(_, left)) = kept {
+                troop.stock.keep(left);
+            }
+        }
+    }
+
     pub fn hit(&mut self, troop: usize, seconds: f32) {
         self.troops[troop].hit(seconds);
     }

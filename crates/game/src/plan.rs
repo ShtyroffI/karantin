@@ -3,13 +3,16 @@
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
+use sim::barriers::Barrier;
 use sim::city::Area;
 use sim::defences::{Defences, Edge, GATE_LENGTH, ON_WALL, edges};
 use sim::ground::Ground;
 use sim::troops::TroopKind;
 
-use crate::prices::{self, BUDGET, troop_price};
+use crate::prices::troop_price;
 use crate::refusal::Refusal;
+use crate::waves::BUDGET;
+use crate::worth::{is_of_gate, worth};
 
 /// All zones together may cover this part of the arena.
 pub const LARGEST_COVERAGE: f32 = 0.3;
@@ -19,6 +22,8 @@ pub struct Plan {
     ground: Arc<Ground>,
     residents: Vec<Vec3>,
     defences: Defences,
+    /// All the money of the player, what is spent on the defences too.
+    funds: u32,
 }
 
 impl Plan {
@@ -27,7 +32,27 @@ impl Plan {
             ground,
             residents,
             defences: Defences::default(),
+            funds: BUDGET,
         }
+    }
+
+    /// A plan where these defences stand already and the player has this money besides.
+    pub fn with_money(
+        ground: Arc<Ground>,
+        residents: Vec<Vec3>,
+        defences: Defences,
+        money: u32,
+    ) -> Self {
+        Self {
+            funds: money + worth(&ground, &defences),
+            ground,
+            residents,
+            defences,
+        }
+    }
+
+    pub(crate) fn ground(&self) -> &Ground {
+        &self.ground
     }
 
     pub fn defences(&self) -> &Defences {
@@ -39,7 +64,8 @@ impl Plan {
     }
 
     pub fn money(&self) -> u32 {
-        BUDGET.saturating_sub(prices::total(&self.ground, &self.defences))
+        self.funds
+            .saturating_sub(worth(&self.ground, &self.defences))
     }
 
     /// Part of the arena covered by the zones, from 0 to 1.
@@ -170,6 +196,7 @@ impl Plan {
     pub fn sell_troop(&mut self, house: usize) -> bool {
         let before = self.defences.troops.len();
         self.defences.troops.retain(|&(_, taken)| taken != house);
+        self.defences.wear.troops.retain(|&(of, _)| of != house);
         self.defences.troops.len() < before
     }
 
@@ -186,6 +213,7 @@ impl Plan {
             .filter(|&gate| defences.gates[gate].distance(point) <= reach);
         if let Some(gate) = nearest_gate {
             defences.gates.remove(gate);
+            self.drop_lost_wear();
             return true;
         }
         let Some(on_wall) = defences.nearest_wall_point(point, reach) else {
@@ -200,6 +228,7 @@ impl Plan {
             zone.map(|zone| defences.zones.remove(zone));
         }
         self.remove_lost_gates();
+        self.drop_lost_wear();
         true
     }
 
@@ -215,6 +244,17 @@ impl Plan {
                 .any(|edge| edge.distance(*gate) < ON_WALL)
         };
         self.defences.gates = gates.into_iter().filter(is_on_wall).collect();
+    }
+
+    /// Damage goes with the wall or the gate that had it.
+    fn drop_lost_wear(&mut self) {
+        let mut worn = std::mem::take(&mut self.defences.wear.walls);
+        worn.retain(|worn| {
+            let is_on_wall = self.defences.edges().any(|edge| worn.lies_on(edge));
+            let mut gates = self.defences.gates.iter();
+            is_on_wall && (worn.kind == Barrier::Wall || gates.any(|&gate| is_of_gate(worn, gate)))
+        });
+        self.defences.wear.walls = worn;
     }
 
     fn with_zone(&self, corners: &[Vec2]) -> Result<Defences, Refusal> {
@@ -240,7 +280,12 @@ impl Plan {
         Ok(defences)
     }
 
-    fn change(&mut self, defences: Defences) -> Result<(), Refusal> {
+    /// What it costs to have these defences instead.
+    pub(crate) fn price_of(&self, defences: &Defences) -> u32 {
+        worth(&self.ground, defences).saturating_sub(worth(&self.ground, &self.defences))
+    }
+
+    pub(crate) fn change(&mut self, defences: Defences) -> Result<(), Refusal> {
         self.check(&defences)?;
         self.defences = defences;
         Ok(())
@@ -252,8 +297,8 @@ impl Plan {
         if has_new_zone && self.ground.coverage(&defences.zones) > LARGEST_COVERAGE {
             return Err(Refusal::ZonesTooLarge);
         }
-        BUDGET
-            .checked_sub(prices::total(&self.ground, defences))
+        self.funds
+            .checked_sub(worth(&self.ground, defences))
             .ok_or(Refusal::NoMoney)
     }
 }
@@ -276,6 +321,8 @@ pub fn walls_with_corner(drawn: &[Vec2], next: Vec2) -> Vec<Edge> {
 
 #[cfg(test)]
 mod tests {
+    mod money;
+
     use super::*;
     use sim::arena::Arena;
     use sim::city::{Building, CityMap};

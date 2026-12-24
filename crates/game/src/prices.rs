@@ -1,11 +1,8 @@
-use sim::defences::{Defences, Edge, edges};
+use sim::defences::Edge;
 use sim::ground::Ground;
 use sim::troops::{SMALLEST_HOUSE, TroopKind};
 
 use crate::refusal::Refusal;
-
-/// Money for the whole game.
-pub const BUDGET: u32 = 3000;
 
 /// What the player pays.
 pub struct Prices;
@@ -42,22 +39,6 @@ pub fn troop_price(ground: &Ground, kind: TroopKind, house: usize) -> Result<u32
         return Err(Refusal::HouseTooSmall);
     }
     Ok(kind.fighters(footprint.surface()) * Prices::of_fighter(kind))
-}
-
-/// The price of everything together.
-pub(crate) fn total(ground: &Ground, defences: &Defences) -> u32 {
-    let zones = defences.zones.iter();
-    let walls = zones
-        .map(|zone| wall_price(ground, edges(zone.outline())))
-        .chain(
-            defences
-                .walls
-                .iter()
-                .map(|&wall| wall_price(ground, [wall])),
-        );
-    let troops = defences.troops.iter();
-    let troops = troops.map(|&(kind, house)| troop_price(ground, kind, house).unwrap_or(0));
-    walls.sum::<u32>() + defences.gates.len() as u32 * Prices::GATE + troops.sum::<u32>()
 }
 
 /// The price of walls along these edges. Houses and water on the way are free.

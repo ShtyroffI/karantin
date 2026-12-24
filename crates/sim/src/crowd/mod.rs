@@ -1,6 +1,7 @@
 //! Everyone in the city: residents walk around, run from zombies and hide in the safe zones,
 //! zombies hunt them, soldiers shoot at zombies.
 
+mod aftermath;
 mod residents;
 #[cfg(test)]
 mod tests;
@@ -8,6 +9,8 @@ mod zombies;
 
 use std::f32::consts::TAU;
 use std::sync::Arc;
+
+pub use aftermath::Aftermath;
 
 use glam::{Vec2, Vec3};
 
@@ -89,6 +92,8 @@ pub struct Crowd {
     events: Vec<BattleEvent>,
     /// Steps until the first people fall ill. `None` when it has happened.
     outbreak_in: Option<u32>,
+    /// In how many places they do.
+    outbreaks: usize,
     steps: u32,
     random: Random,
 }
@@ -114,6 +119,7 @@ impl Crowd {
             healthy: Neighbours::new(zombies::ATTACK_REACH),
             events: Vec::new(),
             outbreak_in: Some(STEPS_BEFORE_OUTBREAK),
+            outbreaks: 1,
             steps: 0,
             random: Random::new(seed),
             ground,
@@ -121,10 +127,17 @@ impl Crowd {
         for &(kind, house) in &defences.troops {
             crowd.deploy(kind, house);
         }
+        crowd.army.keep_supplies(&defences.wear.troops);
         for &place in residents {
             crowd.add_resident(place);
         }
         crowd
+    }
+
+    /// The outbreak starts in this many places instead of one.
+    pub fn with_outbreaks(mut self, places: usize) -> Self {
+        self.outbreaks = places;
+        self
     }
 
     pub fn people(&self) -> &[Person] {
@@ -225,7 +238,9 @@ impl Crowd {
         if let Some(steps) = self.outbreak_in {
             self.outbreak_in = steps.checked_sub(1);
             if self.outbreak_in.is_none() {
-                self.start_outbreak();
+                for _ in 0..self.outbreaks {
+                    self.start_outbreak();
+                }
             }
         }
     }
@@ -267,7 +282,7 @@ impl Crowd {
 
     fn may_fall_ill(&self, person: &Person) -> bool {
         let cell = self.map.cell_for(Walker::Infected, person.ground());
-        cell.is_some()
+        person.health == Health::Healthy && cell.is_some()
     }
 
     /// Metres to the nearest zone, zero inside. Infinite in a city without zones.
