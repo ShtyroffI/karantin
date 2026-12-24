@@ -1,0 +1,11 @@
+(^|/)\.env[^/]*(/|$)
+\.env(\.[^/]*)?$
+\.(pem|key|p12|pfx|mobileprovision)$
+(^|/)id_(rsa|ed25519|ecdsa)[^/]*$
+(^|/)(target|vendor|node_modules)/
+(^|/)\.claude(/|$)
+(^|/)claude(\.local)?\.md$
+(^|/)\.mcp\.json$
+^docs/
+^data/raw/
+(^|/)\.ds_store$

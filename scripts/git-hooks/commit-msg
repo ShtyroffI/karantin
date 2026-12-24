@@ -1,0 +1,5 @@
+#!/bin/bash
+# Keeps tool attribution out of commit messages.
+source "$(dirname "$0")/checks.sh"
+
+require_no_tool_attribution "$(cat "$1")" "the commit message"

@@ -1,0 +1,14 @@
+#!/bin/bash
+# Stops a commit that contains local-only files, secrets or a private email.
+source "$(dirname "$0")/checks.sh"
+
+email_of() { git var "$1" | sed -E 's/^.*<([^>]*)>.*$/\1/'; }
+
+require_project_email "$(email_of GIT_AUTHOR_IDENT)" "commit author"
+require_project_email "$(email_of GIT_COMMITTER_IDENT)" "committer"
+
+staged="$(changed_paths diff --cached)" || reject "cannot list staged files"
+require_no_forbidden_paths "$staged"
+
+require_gitleaks
+gitleaks git --staged --redact --no-banner --log-level=error . || reject "gitleaks found a secret"

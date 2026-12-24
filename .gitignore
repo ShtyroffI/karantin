@@ -1,0 +1,30 @@
+# Secrets
+.env*
+*.env
+*.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+id_rsa*
+id_ed25519*
+id_ecdsa*
+
+# Build output and downloaded dependencies
+/target/
+target/
+vendor/
+node_modules/
+
+# Local working files
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+.mcp.json
+/docs/
+
+# Raw map downloads
+/data/raw/
+
+.DS_Store

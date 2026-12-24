@@ -1,0 +1,50 @@
+#!/bin/bash
+# Checks every commit that is about to leave this computer.
+source "$(dirname "$0")/checks.sh"
+
+remote="$1"
+NO_OBJECT="0000000000000000000000000000000000000000"
+
+check_commit() {
+    local commit="$1" files
+    require_project_email "$(git show -s --format=%ae "$commit")" "author of $commit"
+    require_project_email "$(git show -s --format=%ce "$commit")" "committer of $commit"
+    require_no_tool_attribution "$(git show -s --format=%B "$commit")" "the message of $commit"
+    files="$(changed_paths diff-tree --root -m -r --no-commit-id "$commit")" || reject "cannot list files of $commit"
+    require_no_forbidden_paths "$files"
+}
+
+require_commit() {
+    git rev-parse --quiet --verify "$1^{commit}" >/dev/null || reject "$1 is not a commit"
+}
+
+check_tag() {
+    local tagger
+    [ "$(git cat-file -t "$1")" = "tag" ] || return 0
+    tagger="$(git cat-file tag "$1" | sed -nE 's/^tagger .*<([^>]*)>.*$/\1/p' | head -1)"
+    require_project_email "$tagger" "tag $1"
+}
+
+check_rust() {
+    [ -f Cargo.toml ] || return 0
+    cargo fmt --all --check || reject "code is not formatted: cargo fmt --all"
+    cargo clippy --workspace --all-targets --quiet -- -D warnings || reject "clippy found problems"
+    cargo test --workspace --quiet || reject "tests failed"
+}
+
+require_gitleaks
+while read -r _local_ref local_object _remote_ref _remote_object; do
+    [ "$local_object" = "$NO_OBJECT" ] && continue
+    require_commit "$local_object"
+    check_tag "$local_object"
+    # Only commits already on this very remote are skipped: another remote may be private.
+    commits="$(git rev-list "$local_object" --not --remotes="$remote")" || reject "cannot list commits"
+    for commit in $commits; do
+        check_commit "$commit"
+    done
+    [ -z "$commits" ] && continue
+    gitleaks git --redact --no-banner --log-level=error --log-opts="-m $local_object --not --remotes=$remote" . \
+        || reject "gitleaks found a secret in the commits"
+done
+
+cd "$(git rev-parse --show-toplevel)" && check_rust </dev/null
