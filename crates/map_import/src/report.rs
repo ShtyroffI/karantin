@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use sim::city::{Area, CityMap, RoadKind};
+use sim::city::{Area, CityMap, RoadKind, RoadLevel};
 
 use crate::convert::Report;
 
@@ -41,7 +41,11 @@ fn write_summary(out: &mut String, map: &CityMap, report: &Report) -> std::fmt::
 }
 
 fn write_roads(out: &mut String, map: &CityMap) -> std::fmt::Result {
-    let bridges = map.roads.iter().filter(|road| road.is_bridge).count();
+    let bridges = map
+        .roads
+        .iter()
+        .filter(|road| road.level == RoadLevel::Bridge)
+        .count();
     write!(out, "roads: {} ({bridges} bridge)", map.roads.len())?;
     for kind in [
         RoadKind::Avenue,

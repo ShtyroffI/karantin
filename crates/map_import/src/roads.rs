@@ -1,6 +1,6 @@
 //! Which ways are roads, and what kind.
 
-use sim::city::RoadKind;
+use sim::city::{RoadKind, RoadLevel};
 
 use crate::osm::Element;
 use crate::tags;
@@ -14,7 +14,7 @@ pub enum Classified {
     Road {
         kind: RoadKind,
         width: f32,
-        is_bridge: bool,
+        level: RoadLevel,
     },
     Tunnel,
     /// Planned, under construction, a surface rather than a line, or a kind the game ignores.
@@ -28,7 +28,7 @@ pub fn classify(element: &Element) -> Classified {
     if highway.is_none() && !is_rail {
         return Classified::NotARoad;
     }
-    if matches!(element.tag("tunnel"), Some("yes" | "building_passage")) {
+    if matches!(element.tag("tunnel"), Some("yes")) {
         return Classified::Tunnel;
     }
     let kind = match highway {
@@ -39,9 +39,19 @@ pub fn classify(element: &Element) -> Classified {
         Some(kind) if element.tag("area") != Some("yes") => Classified::Road {
             kind,
             width: width(element, kind),
-            is_bridge: element.tag("bridge").is_some_and(|value| value != "no"),
+            level: level(element),
         },
         _ => Classified::Ignored,
+    }
+}
+
+fn level(element: &Element) -> RoadLevel {
+    if element.tag("tunnel") == Some("building_passage") {
+        RoadLevel::Passage
+    } else if element.tag("bridge").is_some_and(|value| value != "no") {
+        RoadLevel::Bridge
+    } else {
+        RoadLevel::Ground
     }
 }
 
@@ -117,13 +127,26 @@ mod tests {
     }
 
     #[test]
+    fn bridges_and_passages_differ_from_roads_on_the_ground() {
+        let level_with = |key, value| {
+            let element = way(&[("highway", "footway"), (key, value)], &[]);
+            match classify(&element) {
+                Classified::Road { level, .. } => level,
+                other => panic!("{other:?} is not a road"),
+            }
+        };
+
+        assert_eq!(level_with("bridge", "yes"), RoadLevel::Bridge);
+        assert_eq!(level_with("bridge", "no"), RoadLevel::Ground);
+        assert_eq!(level_with("tunnel", "building_passage"), RoadLevel::Passage);
+    }
+
+    #[test]
     fn tunnels_and_unbuilt_roads_are_skipped() {
         let classified = |tags: &[(&str, &str)]| classify(&way(tags, &[]));
 
-        for tunnel in ["yes", "building_passage"] {
-            let tags = [("highway", "footway"), ("tunnel", tunnel)];
-            assert_eq!(classified(&tags), Classified::Tunnel);
-        }
+        let tunnel = [("highway", "footway"), ("tunnel", "yes")];
+        assert_eq!(classified(&tunnel), Classified::Tunnel);
         assert_eq!(classified(&[("highway", "proposed")]), Classified::Ignored);
         let square = [("highway", "pedestrian"), ("area", "yes")];
         assert_eq!(classified(&square), Classified::Ignored);

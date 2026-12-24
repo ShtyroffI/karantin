@@ -9,8 +9,9 @@ use objc2_app_kit::NSView;
 use objc2_foundation::NSPoint;
 use objc2_quartz_core::CAAutoresizingMask;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use render::{Camera, PixelSize, RenderError, Renderer, WindowSurface};
+use render::{Camera, Dot, PixelSize, RenderError, Renderer, WindowSurface};
 use sim::city::CityMap;
+use sim::crowd::Person;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Theme, Window};
@@ -74,8 +75,18 @@ impl GameWindow {
         self.overlay.covers(NSPoint::new(point.x, point.y))
     }
 
-    pub fn draw(&mut self) -> Result<(), RenderError> {
-        self.renderer.draw(&self.surface, &self.camera)
+    /// Must be called after each step of the world.
+    pub fn show_people(&mut self, people: &[Person]) -> Result<(), RenderError> {
+        let dots: Vec<Dot> = people
+            .iter()
+            .map(|person| Dot::new(person.previous_position, person.position))
+            .collect();
+        self.renderer.set_dots(&dots)
+    }
+
+    /// `progress` from 0 to 1 is the passed part of the current step of the world.
+    pub fn draw(&mut self, progress: f32) -> Result<(), RenderError> {
+        self.renderer.draw(&self.surface, &self.camera, progress)
     }
 
     pub fn renderer(&self) -> &Renderer {

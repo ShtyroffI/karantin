@@ -10,6 +10,8 @@ pub const GREENERY: Vec3 = rgb(0x2b4634);
 pub const BUILDING: Vec3 = rgb(0xb3ab9b);
 pub const FORTRESS_WALL: Vec3 = rgb(0xa5503c);
 pub const BRIDGE_SIDE: Vec3 = rgb(0x6d7683);
+/// Slightly warm white. The sun does not light people, so that they read everywhere.
+pub const PERSON: Vec3 = rgb(0xf7f3ea);
 
 pub const fn road(kind: RoadKind) -> Vec3 {
     match kind {

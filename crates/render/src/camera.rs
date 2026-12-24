@@ -110,16 +110,30 @@ impl Camera {
         (ground.distance(self.target) <= reach).then_some(ground)
     }
 
+    /// Where the camera is in the world.
+    pub(crate) fn eye(&self) -> Vec3 {
+        let (sin, cos) = self.tilt.sin_cos();
+        self.target.extend(0.0) + (Vec3::Z * cos - self.forward() * sin) * self.distance
+    }
+
+    /// How much the view enlarges heights: 1 / tan of half the field of view.
+    pub(crate) fn projection_y_scale(&self) -> f32 {
+        (FIELD_OF_VIEW / 2.0).tan().recip()
+    }
+
+    /// The direction on the ground that the camera faces.
+    fn forward(&self) -> Vec3 {
+        Vec2::from_angle(self.heading).perp().extend(0.0)
+    }
+
     pub fn view_projection(&self) -> Mat4 {
-        let forward = Vec2::from_angle(self.heading).perp().extend(0.0);
         let (sin, cos) = self.tilt.sin_cos();
         let target = self.target.extend(0.0);
-        let eye = target + (Vec3::Z * cos - forward * sin) * self.distance;
-        let up = forward * cos + Vec3::Z * sin;
+        let up = self.forward() * cos + Vec3::Z * sin;
 
         let near = self.distance * 0.05;
         let far = self.distance + self.map_size.length() * 1.5;
-        perspective(FIELD_OF_VIEW, self.aspect, near, far) * look_at_mat4(eye, target, up)
+        perspective(FIELD_OF_VIEW, self.aspect, near, far) * look_at_mat4(self.eye(), target, up)
     }
 }
 

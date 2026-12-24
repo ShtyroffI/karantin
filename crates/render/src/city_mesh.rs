@@ -1,12 +1,10 @@
 //! Turns the city model into two meshes: things that lie on the ground and things that stand on it.
 
 use glam::{Vec2, Vec3};
-use sim::city::{Area, Building, CityMap, Road};
+use sim::city::{Area, BRIDGE_HEIGHT, Building, CityMap, Road, RoadLevel};
 
 use crate::color;
 use crate::mesh::Mesh;
-
-const BRIDGE_HEIGHT: f32 = 5.0;
 
 /// How much the brightness of neighbouring houses may differ.
 const BUILDING_SHADE_SPREAD: f32 = 0.16;
@@ -41,7 +39,11 @@ fn ground_mesh(city: &CityMap) -> Mesh {
     for area in &city.water {
         mesh.add_flat_area(area, 0.0, color::WATER);
     }
-    let mut roads: Vec<&Road> = city.roads.iter().filter(|road| !road.is_bridge).collect();
+    let mut roads: Vec<&Road> = city
+        .roads
+        .iter()
+        .filter(|road| road.level != RoadLevel::Bridge)
+        .collect();
     roads.sort_by_key(|road| road.kind);
     for road in roads {
         mesh.add_ribbon(&road.path, road.width, 0.0, color::road(road.kind));
@@ -62,7 +64,11 @@ fn standing_mesh(city: &CityMap) -> Mesh {
         let paint = color::FORTRESS_WALL;
         mesh.add_raised_ribbon(&wall.path, wall.width, wall.height, paint, paint);
     }
-    for road in city.roads.iter().filter(|road| road.is_bridge) {
+    for road in city
+        .roads
+        .iter()
+        .filter(|road| road.level == RoadLevel::Bridge)
+    {
         mesh.add_raised_ribbon(
             &road.path,
             road.width,
@@ -100,7 +106,7 @@ mod tests {
     use super::*;
     use sim::city::RoadKind;
 
-    fn city_with_road(is_bridge: bool) -> CityMap {
+    fn city_with_road(level: RoadLevel) -> CityMap {
         CityMap {
             name: "Test".into(),
             size: Vec2::splat(100.0),
@@ -110,7 +116,7 @@ mod tests {
                 kind: RoadKind::Street,
                 path: vec![Vec2::ZERO, Vec2::new(20.0, 0.0)],
                 width: 6.0,
-                is_bridge,
+                level,
             }],
             water: vec![],
             greenery: vec![],
@@ -120,13 +126,13 @@ mod tests {
     #[test]
     fn a_road_lies_on_the_ground_and_a_bridge_stands_above_it() {
         assert!(
-            CityMesh::new(&city_with_road(false))
+            CityMesh::new(&city_with_road(RoadLevel::Ground))
                 .standing
                 .indices
                 .is_empty()
         );
 
-        let bridge = CityMesh::new(&city_with_road(true)).standing;
+        let bridge = CityMesh::new(&city_with_road(RoadLevel::Bridge)).standing;
         let top = bridge.vertices.iter().map(|vertex| vertex.position[2]);
         assert_eq!(top.fold(0.0, f32::max), BRIDGE_HEIGHT);
     }

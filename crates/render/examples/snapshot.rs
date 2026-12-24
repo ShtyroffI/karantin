@@ -1,13 +1,16 @@
 //! Draws the city into a BMP picture without a window.
 //!
-//! `cargo run --release -p render --example snapshot -- MAP OUTPUT [EAST NORTH DISTANCE HEADING TILT]`
+//! `cargo run --release -p render --example snapshot -- MAP OUTPUT PEOPLE STEPS [EAST NORTH DISTANCE HEADING TILT]`
+//!
+//! STEPS is how long the people walk before the picture, 20 steps are one second.
 
 use std::error::Error;
 use std::{env, fs};
 
 use glam::Vec2;
-use render::{Camera, PixelSize, Renderer, Snapshot};
+use render::{Camera, Dot, PixelSize, Renderer, Snapshot};
 use sim::city::CityMap;
+use sim::crowd::Crowd;
 
 const SIZE: PixelSize = PixelSize {
     width: 2560,
@@ -16,14 +19,24 @@ const SIZE: PixelSize = PixelSize {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = env::args().skip(1).collect();
-    let [map, output, view @ ..] = arguments.as_slice() else {
-        return Err("expected a map file and an output file".into());
+    let [map, output, people, steps, view @ ..] = arguments.as_slice() else {
+        return Err("expected a map file, an output file, a number of people and steps".into());
     };
     let city: CityMap = ron::from_str(&fs::read_to_string(map)?)?;
     let camera = camera(&city, view)?;
+    let mut crowd = Crowd::new(&city, people.parse()?, 1);
+    for _ in 0..steps.parse()? {
+        crowd.step();
+    }
+    let dots: Vec<Dot> = crowd
+        .people()
+        .iter()
+        .map(|person| Dot::new(person.previous_position, person.position))
+        .collect();
     let mut renderer = Renderer::new(&city)?;
+    renderer.set_dots(&dots)?;
 
-    fs::write(output, bmp(&renderer.snapshot(SIZE, &camera)?)?)?;
+    fs::write(output, bmp(&renderer.snapshot(SIZE, &camera, 1.0)?)?)?;
     Ok(())
 }
 

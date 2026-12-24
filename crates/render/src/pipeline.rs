@@ -28,6 +28,8 @@ pub struct Layers {
     pub shadow: Layer,
     /// Hides what is behind it.
     pub standing: Layer,
+    /// Round points that the city hides, but that hide nothing themselves.
+    pub dots: Layer,
 }
 
 impl Layers {
@@ -49,6 +51,11 @@ impl Layers {
             shadow: Layer {
                 pipeline: pipeline(device, &library, "shadow_vertex", "shadow_fragment", true)?,
                 depth: once_per_pixel(device)?,
+                cull: MTLCullMode::None,
+            },
+            dots: Layer {
+                pipeline: pipeline(device, &library, "dot_vertex", "dot_fragment", true)?,
+                depth: hidden_by_nearer(device)?,
                 cull: MTLCullMode::None,
             },
         })
@@ -101,6 +108,12 @@ fn nearest_visible(device: &Device) -> Result<DepthState, RenderError> {
     let descriptor = MTLDepthStencilDescriptor::new();
     descriptor.setDepthCompareFunction(MTLCompareFunction::Less);
     descriptor.setDepthWriteEnabled(true);
+    depth_state(device, &descriptor)
+}
+
+fn hidden_by_nearer(device: &Device) -> Result<DepthState, RenderError> {
+    let descriptor = MTLDepthStencilDescriptor::new();
+    descriptor.setDepthCompareFunction(MTLCompareFunction::Less);
     depth_state(device, &descriptor)
 }
 

@@ -36,9 +36,14 @@ impl FrameCounter {
 pub struct Measurement {
     frames: Vec<Duration>,
     video_chip: Vec<Duration>,
+    world_steps: Vec<Duration>,
 }
 
 impl Measurement {
+    pub fn add_world_step(&mut self, time: Duration) {
+        self.world_steps.push(time);
+    }
+
     pub fn add(&mut self, frame: Duration, video_chip: Option<Duration>) {
         self.frames.push(frame);
         self.video_chip.extend(video_chip);
@@ -47,17 +52,22 @@ impl Measurement {
     pub fn report(mut self) -> String {
         self.frames.sort();
         self.video_chip.sort();
+        self.world_steps.sort();
         let total: Duration = self.frames.iter().sum();
         let rate = self.frames.len() as f64 / total.as_secs_f64().max(f64::EPSILON);
         format!(
             "frames: {}\naverage: {rate:.1} per second\nframe time: median {:.2?}, 99% within {:.2?}\n\
-             video chip, {} frames: median {:.2?}, 99% within {:.2?}",
+             video chip, {} frames: median {:.2?}, 99% within {:.2?}\n\
+             world, {} steps: median {:.2?}, 99% within {:.2?}",
             self.frames.len(),
             percentile(&self.frames, 50),
             percentile(&self.frames, 99),
             self.video_chip.len(),
             percentile(&self.video_chip, 50),
             percentile(&self.video_chip, 99),
+            self.world_steps.len(),
+            percentile(&self.world_steps, 50),
+            percentile(&self.world_steps, 99),
         )
     }
 }

@@ -3,7 +3,9 @@
 use std::error::Error;
 use std::time::{Duration, Instant};
 
+use render::RenderError;
 use sim::city::CityMap;
+use sim::crowd::Crowd;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -14,11 +16,12 @@ use winit::window::WindowId;
 use crate::controls::Controls;
 use crate::frames::{FrameCounter, Measurement};
 use crate::game_window::GameWindow;
+use crate::world_clock::WorldClock;
 
 /// One notch of a mouse wheel in trackpad units.
 const WHEEL_NOTCH: f32 = 30.0;
-/// After a pause the camera must not jump.
-const LONGEST_STEP: Duration = Duration::from_millis(100);
+/// After a pause the camera must not jump and the world must not catch up.
+const LONGEST_FRAME: Duration = Duration::from_millis(100);
 /// The first frames include loading and do not show the real speed.
 const WARM_UP: Duration = Duration::from_secs(1);
 /// Radians per second.
@@ -26,6 +29,8 @@ const MEASURED_TURN_SPEED: f32 = 0.5;
 
 pub struct Game {
     city: CityMap,
+    crowd: Crowd,
+    clock: WorldClock,
     window: Option<GameWindow>,
     controls: Controls,
     cursor: PhysicalPosition<f64>,
@@ -39,10 +44,12 @@ pub struct Game {
 
 impl Game {
     /// With `measure_for` the game turns the camera by itself, prints its speed and quits.
-    pub fn new(city: CityMap, measure_for: Option<Duration>) -> Self {
+    pub fn new(city: CityMap, crowd: Crowd, measure_for: Option<Duration>) -> Self {
         let now = Instant::now();
         Self {
             city,
+            crowd,
+            clock: WorldClock::default(),
             window: None,
             controls: Controls::default(),
             cursor: PhysicalPosition::default(),
@@ -65,22 +72,26 @@ impl Game {
     }
 
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(window) = &mut self.window else {
-            return;
-        };
         let now = Instant::now();
         let elapsed = now.duration_since(self.previous_frame);
         self.previous_frame = now;
+        if let Err(error) = self.advance_world(elapsed.min(LONGEST_FRAME)) {
+            self.stop_with(event_loop, error);
+            return;
+        }
+        let Some(window) = &mut self.window else {
+            return;
+        };
 
         self.controls
-            .advance(elapsed.min(LONGEST_STEP), &mut window.camera);
+            .advance(elapsed.min(LONGEST_FRAME), &mut window.camera);
         window.overlay.update();
         if let Some(rate) = self.counter.frame(now) {
-            window.overlay.show_frame_rate(rate);
+            window.overlay.show_status(rate, self.crowd.people().len());
         }
         // Asked before drawing, because the frame sent now is not finished yet.
         let video_chip = window.renderer().last_frame_time();
-        if let Err(error) = window.draw() {
+        if let Err(error) = window.draw(self.clock.progress()) {
             self.stop_with(event_loop, error);
             return;
         }
@@ -89,6 +100,31 @@ impl Game {
             window.request_frame();
         }
         self.measure(event_loop, elapsed, video_chip);
+    }
+
+    fn advance_world(&mut self, elapsed: Duration) -> Result<(), RenderError> {
+        let steps = self.clock.advance(elapsed);
+        for _ in 0..steps {
+            let start = Instant::now();
+            self.crowd.step();
+            if let Some((_, measurement)) = &mut self.measurement {
+                measurement.add_world_step(start.elapsed());
+            }
+        }
+        match &mut self.window {
+            Some(window) if steps > 0 => window.show_people(self.crowd.people()),
+            _ => Ok(()),
+        }
+    }
+
+    fn call_people(&mut self) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        let point = window.camera.ground_at(window.cursor(self.cursor));
+        if let Some(point) = point.filter(|_| !window.is_over_text(self.cursor)) {
+            self.crowd.call(point);
+        }
     }
 
     fn measure(
@@ -111,6 +147,7 @@ impl Game {
         }
         if running > WARM_UP + *duration {
             println!("{}", std::mem::take(measurement).report());
+            self.measurement = None;
             event_loop.exit();
         }
     }
@@ -154,6 +191,11 @@ impl ApplicationHandler for Game {
                 self.controls
                     .mouse_button(is_pressed && !window.is_over_text(self.cursor));
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => self.call_people(),
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = position;
                 self.controls

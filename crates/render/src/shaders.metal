@@ -14,6 +14,32 @@ struct Scene {
     float4 to_sun;
 };
 
+// Must match `Dot` in dots.rs.
+struct Dot {
+    packed_float3 start;
+    packed_float3 end;
+};
+
+// Must match `DotStyle` in dots.rs.
+struct DotStyle {
+    float4 eye;
+    float4 color;
+    float progress;
+    float pixels_per_metre;
+    float person_width;
+    float near_pixels;
+    float far_pixels;
+    float shrink_distance;
+    float depth_margin;
+};
+
+struct DotPoint {
+    float4 position [[position]];
+    float size [[point_size]];
+    float diameter [[flat]];
+    float3 color [[flat]];
+};
+
 struct Fragment {
     float4 position [[position]];
     float3 color;
@@ -49,4 +75,37 @@ vertex float4 shadow_vertex(uint index [[vertex_id]],
 
 fragment float4 shadow_fragment() {
     return SHADOW;
+}
+
+vertex DotPoint dot_vertex(uint index [[vertex_id]],
+                           constant Dot *dots [[buffer(0)]],
+                           constant Scene &scene [[buffer(1)]],
+                           constant DotStyle &style [[buffer(2)]]) {
+    float3 place = mix(float3(dots[index].start), float3(dots[index].end), style.progress);
+    DotPoint out;
+    out.position = scene.view_projection * float4(place, 1.0);
+
+    // `w` is the distance along the view direction in metres.
+    float distance = out.position.w;
+    float real = style.person_width * style.pixels_per_metre / distance;
+    float smallest = clamp(style.near_pixels * style.shrink_distance / distance,
+                           style.far_pixels, style.near_pixels);
+    out.diameter = max(real, smallest);
+    // One more pixel leaves room for the soft edge.
+    out.size = out.diameter + 1.0;
+    out.color = style.color.rgb;
+
+    // A far dot is wider than a street. Its depth is taken closer to the camera,
+    // so that the houses beside the street do not cut it.
+    float half_width = out.diameter * 0.5 * distance / style.pixels_per_metre;
+    float3 closer = place + normalize(style.eye.xyz - place) * (half_width + style.depth_margin);
+    float4 moved = scene.view_projection * float4(closer, 1.0);
+    out.position.z = max(moved.z, 0.0) / max(moved.w, 0.001) * out.position.w;
+    return out;
+}
+
+fragment float4 dot_fragment(DotPoint in [[stage_in]], float2 corner [[point_coord]]) {
+    float from_center = length(corner - 0.5) * (in.diameter + 1.0);
+    float opacity = saturate(in.diameter * 0.5 + 0.5 - from_center);
+    return float4(in.color, opacity);
 }

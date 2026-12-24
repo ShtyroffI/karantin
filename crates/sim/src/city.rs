@@ -37,12 +37,24 @@ pub struct Wall {
     pub height: f32,
 }
 
+/// How high bridges stand above the ground, in metres.
+pub const BRIDGE_HEIGHT: f32 = 5.0;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Road {
     pub kind: RoadKind,
     pub path: Vec<Vec2>,
     pub width: f32,
-    pub is_bridge: bool,
+    pub level: RoadLevel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoadLevel {
+    Ground,
+    /// Leads over water, houses and other roads.
+    Bridge,
+    /// Leads through a house or through the gate of a fortress.
+    Passage,
 }
 
 /// Ordered from the least to the most important, so that maps can be drawn in this order.
@@ -128,6 +140,38 @@ pub fn signed_surface(ring: &[Vec2]) -> f32 {
         / 2.0
 }
 
+/// Small cities for tests.
+#[cfg(test)]
+pub mod tests_support {
+    use super::*;
+
+    pub fn empty_city(size: f32) -> CityMap {
+        CityMap {
+            name: "Test".into(),
+            size: Vec2::splat(size),
+            buildings: vec![],
+            walls: vec![],
+            roads: vec![],
+            water: vec![],
+            greenery: vec![],
+        }
+    }
+
+    pub fn block(west: f32, south: f32, east: f32, north: f32) -> Area {
+        let corners = [(west, south), (east, south), (east, north), (west, north)];
+        Area::new(corners.map(Vec2::from).to_vec(), vec![]).unwrap()
+    }
+
+    pub fn road(path: &[(f32, f32)], level: RoadLevel) -> Road {
+        Road {
+            kind: RoadKind::Street,
+            path: path.iter().copied().map(Vec2::from).collect(),
+            width: 6.0,
+            level,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,13 +216,8 @@ mod tests {
     #[test]
     fn map_contains_only_points_inside_its_size() {
         let map = CityMap {
-            name: "Test".into(),
             size: Vec2::new(100.0, 50.0),
-            buildings: vec![],
-            walls: vec![],
-            roads: vec![],
-            water: vec![],
-            greenery: vec![],
+            ..tests_support::empty_city(0.0)
         };
 
         assert!(map.contains(Vec2::new(-50.0, 25.0)));

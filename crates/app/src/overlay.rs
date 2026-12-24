@@ -11,7 +11,7 @@ const CORNER_RADIUS: f64 = 8.0;
 const FONT_SIZE: f64 = 13.0;
 
 pub struct Overlay {
-    frame_rate: Retained<NSTextField>,
+    status: Retained<NSTextField>,
     info_button: Retained<NSButton>,
     info: Retained<NSVisualEffectView>,
     panels: [Retained<NSVisualEffectView>; 3],
@@ -20,23 +20,23 @@ pub struct Overlay {
 impl Overlay {
     /// `None` when macOS lacks the icon for the button.
     pub fn new(window_view: &NSView, info_text: &str, thread: MainThreadMarker) -> Option<Self> {
-        let frame_rate = text("", thread);
-        let frame_rate_panel = panel(&frame_rate, thread);
+        let status = text("", thread);
+        let status_panel = panel(&status, thread);
         let info = panel(&text(info_text, thread), thread);
         let info_button = toggle_button("info.circle", "Информация", thread)?;
         let info_button_panel = panel(&info_button, thread);
         info.setHidden(true);
 
-        let views = [&frame_rate_panel, &info, &info_button_panel];
+        let views = [&status_panel, &info, &info_button_panel];
         for view in views {
             view.setTranslatesAutoresizingMaskIntoConstraints(false);
             window_view.addSubview(view);
         }
         activate(&[
-            frame_rate_panel
+            status_panel
                 .topAnchor()
                 .constraintEqualToAnchor_constant(&window_view.topAnchor(), MARGIN),
-            frame_rate_panel
+            status_panel
                 .leadingAnchor()
                 .constraintEqualToAnchor_constant(&window_view.leadingAnchor(), MARGIN),
             info_button_panel
@@ -51,16 +51,16 @@ impl Overlay {
                 .constraintEqualToAnchor(&info_button_panel.trailingAnchor()),
         ]);
         Some(Self {
-            frame_rate,
+            status,
             info_button,
-            panels: [frame_rate_panel, info_button_panel, info.clone()],
+            panels: [status_panel, info_button_panel, info.clone()],
             info,
         })
     }
 
-    pub fn show_frame_rate(&self, frames_per_second: u32) {
-        let label = format!("{frames_per_second} кадров/с");
-        self.frame_rate.setStringValue(&NSString::from_str(&label));
+    pub fn show_status(&self, frames_per_second: u32, people: usize) {
+        let label = format!("{frames_per_second} кадров/с\nжителей: {people}");
+        self.status.setStringValue(&NSString::from_str(&label));
     }
 
     /// Tells whether a point of the window, in macOS units from the top left, is under a panel.

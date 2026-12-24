@@ -150,11 +150,7 @@ impl Converter {
 
     fn add_roads(&mut self, element: &Element) {
         match classify(element) {
-            Classified::Road {
-                kind,
-                width,
-                is_bridge,
-            } => {
+            Classified::Road { kind, width, level } => {
                 let mut path = self.projection.project_line(&element.geometry);
                 path.dedup();
                 for path in clip_path(&path, self.projection.half_size()) {
@@ -162,7 +158,7 @@ impl Converter {
                         kind,
                         path,
                         width,
-                        is_bridge,
+                        level,
                     });
                 }
             }
@@ -203,6 +199,8 @@ fn average(points: &[Vec2]) -> Vec2 {
 
 #[cfg(test)]
 mod tests {
+    use sim::city::RoadLevel;
+
     use super::*;
     use crate::osm::tests_support::{relation, way};
 
@@ -241,7 +239,7 @@ mod tests {
         assert_eq!(map.greenery.len(), 1);
         assert_eq!(map.walls[0].path.first(), map.walls[0].path.last());
         assert_eq!(map.roads.len(), 1);
-        assert!(map.roads[0].is_bridge);
+        assert_eq!(map.roads[0].level, RoadLevel::Bridge);
         assert!(map.roads[0].path.iter().all(|&point| map.contains(point)));
         assert_eq!(report.tunnels, 1);
         assert_eq!(report.estimated_heights, 1);
