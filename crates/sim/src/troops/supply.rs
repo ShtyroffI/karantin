@@ -139,8 +139,9 @@ impl Stock {
         }
     }
 
+    /// A crate may hold more than the whole supply of a few fighters.
     fn lacks(&self, shots: u32) -> bool {
-        self.full - self.left >= shots
+        self.full - self.left >= shots.min(self.full)
     }
 }
 
@@ -173,10 +174,13 @@ fn neediest(troops: &[Troop], depot: &Troop) -> Option<(usize, u32)> {
             let shots = troop.kind.crate_shots()?;
             troop.stock.lacks(shots).then_some((index, troop, shots))
         })
-        .filter(|(_, troop, _)| depot.range.contains(&depot.distance_to(troop)))
+        .filter(|(_, troop, _)| depot.range().contains(&depot.distance_to(troop)))
         .min_by(|(_, a, _), (_, b, _)| {
             // Compares the parts `left / full` without rounding.
-            (a.stock.left * b.stock.full).cmp(&(b.stock.left * a.stock.full))
+            let part = |one: &Troop, other: &Troop| {
+                u64::from(one.stock.left) * u64::from(other.stock.full)
+            };
+            part(a, b).cmp(&part(b, a))
         })
         .map(|(index, _, shots)| (index, shots))
 }
@@ -190,5 +194,23 @@ mod test_support {
         pub(in crate::troops) fn lose(&mut self, shots: u32) {
             self.keep(self.left - shots);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crate_larger_than_the_whole_supply_is_still_brought() {
+        let mut stock = Stock::new(TroopKind::Garrison, 1);
+        let crate_shots = TroopKind::Garrison.crate_shots().unwrap();
+        assert!(crate_shots > stock.full);
+        assert!(!stock.lacks(crate_shots));
+
+        stock.lose(stock.full);
+        assert!(stock.lacks(crate_shots));
+        stock.add(crate_shots);
+        assert_eq!(stock.left, stock.full);
     }
 }

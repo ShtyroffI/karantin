@@ -198,6 +198,7 @@ impl Crowd {
     /// Moves everyone by one step.
     pub fn step(&mut self) {
         self.spread_infection();
+        self.surroundings.follow_holes(&self.map);
         self.look_around();
         self.move_everybody();
         self.fight();

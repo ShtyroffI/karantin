@@ -78,7 +78,9 @@ fn troops_worth(ground: &Ground, defences: &Defences) -> u32 {
         let supplies = &defences.wear.troops;
         let left = supplies.iter().find(|(of, _)| *of == house);
         let missing = left.map_or(0, |&(_, left)| full.saturating_sub(left));
-        price - (price * missing).div_ceil(2 * full.max(1))
+        let refill = u64::from(price) * u64::from(missing);
+        // Never more than half the price, so it fits again.
+        price - refill.div_ceil(2 * u64::from(full.max(1))) as u32
     };
     defences.troops.iter().map(worth).sum()
 }

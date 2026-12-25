@@ -34,11 +34,12 @@ pub(super) struct Shell {
 /// Sends a shell into the thickest crowd. Returns the number of shots fired.
 pub(super) fn launch(
     troop: &Troop,
+    zombies: &[(usize, Vec2)],
     people: &[Person],
     random: &mut Random,
     shells: &mut Vec<Shell>,
 ) -> u32 {
-    let Some(target) = aim(troop, people, random) else {
+    let Some(target) = aim(troop, zombies, people, random) else {
         return 0;
     };
     shells.push(Shell {
@@ -80,12 +81,13 @@ fn explode(center: Vec2, people: &mut [Person]) {
 pub(super) fn shoot(
     troop: &Troop,
     shots: u32,
+    zombies: &[(usize, Vec2)],
     people: &mut [Person],
     skyline: &Skyline,
     random: &mut Random,
     events: &mut Vec<BattleEvent>,
 ) -> u32 {
-    let zombies = troop.zombies_in_range(people);
+    let zombies = troop.zombies_in_range(zombies, people);
     let line_to = |index: usize| {
         let target = people[index].position + Vec3::Z * CHEST;
         let muzzle = troop.nearest_wall(target.truncate());
@@ -121,8 +123,13 @@ pub(super) fn shoot(
 }
 
 /// The middle of the thickest crowd of zombies, unless too many residents stand there.
-fn aim(troop: &Troop, people: &[Person], random: &mut Random) -> Option<Vec2> {
-    let zombies = troop.zombies_in_range(people);
+fn aim(
+    troop: &Troop,
+    zombies: &[(usize, Vec2)],
+    people: &[Person],
+    random: &mut Random,
+) -> Option<Vec2> {
+    let zombies = troop.zombies_in_range(zombies, people);
     if zombies.is_empty() {
         return None;
     }

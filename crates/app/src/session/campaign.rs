@@ -35,7 +35,7 @@ impl Session {
             Stage::Result(_, outcome) if outcome.is_victory => {
                 self.wave().reward().map(|for_wave| Reward {
                     for_wave,
-                    for_survivors: outcome.saved as u32 * PER_SURVIVOR.whole(),
+                    for_survivors: PER_SURVIVOR.whole().saturating_mul(outcome.saved as u32),
                 })
             }
             _ => None,
@@ -68,7 +68,10 @@ impl Session {
         let mut residents = aftermath.survivors.clone();
         let newcomers = WAVES[wave].residents().saturating_sub(residents.len());
         residents.extend(ground.settle(newcomers, seed));
-        let money = self.money() + reward.for_wave + reward.for_survivors;
+        let money = self
+            .money()
+            .saturating_add(reward.for_wave)
+            .saturating_add(reward.for_survivors);
         let plan = Plan::with_money(ground.clone(), residents, survived, money);
         self.open_preparation(wave, ground, plan);
     }

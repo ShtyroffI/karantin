@@ -1,5 +1,9 @@
 //! The safe zones as residents see them: who hears of them, the ways in and the places inside.
 
+use std::panic;
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+
 use crate::cell_set::CellSet;
 use crate::city::Area;
 use crate::defences::{Defences, edges};
@@ -20,11 +24,22 @@ const ROOM_STEP: usize = 7;
 /// smaller still: every place costs a search for ways.
 const SMALLEST_PART: f32 = 200.0;
 
+/// A search for new ways in is slow, so it runs beside the steps. Its ways are taken after exactly
+/// so many steps, not when they are ready: the same battle must always go the same.
+const STEPS_FOR_SEARCH: u32 = 20;
+
 /// Which part of the map belongs to the zones and which is near them.
 pub struct Surroundings {
-    inside: CellSet,
+    inside: Arc<CellSet>,
     near: CellSet,
     way_in: FlowField,
+    has_new_hole: bool,
+    search: Option<Search>,
+}
+
+struct Search {
+    steps_left: u32,
+    way_in: JoinHandle<FlowField>,
 }
 
 impl Surroundings {
@@ -34,7 +49,9 @@ impl Surroundings {
         Self {
             near: cells_near(map, &defences.zones),
             way_in: way_in(map, &inside),
-            inside,
+            inside: Arc::new(inside),
+            has_new_hole: false,
+            search: None,
         }
     }
 
@@ -52,9 +69,30 @@ impl Surroundings {
         &self.way_in
     }
 
-    /// Must be called when a wall has fallen: a hole is a way in too.
-    pub fn find_way_in(&mut self, map: &WalkMap) {
-        self.way_in = way_in(map, &self.inside);
+    /// Must be called when a wall has fallen: a hole is a way in too. Residents hear of it a
+    /// little later.
+    pub fn open_hole(&mut self) {
+        self.has_new_hole = true;
+    }
+
+    /// Goes on with the search for ways through new holes. Must be called at every step.
+    pub fn follow_holes(&mut self, map: &Arc<WalkMap>) {
+        if let Some(mut search) = self.search.take() {
+            search.steps_left -= 1;
+            if search.steps_left > 0 {
+                self.search = Some(search);
+                return;
+            }
+            let found = search.way_in.join();
+            self.way_in = found.unwrap_or_else(|panic| panic::resume_unwind(panic));
+        }
+        if std::mem::take(&mut self.has_new_hole) {
+            let (map, inside) = (Arc::clone(map), Arc::clone(&self.inside));
+            self.search = Some(Search {
+                steps_left: STEPS_FOR_SEARCH,
+                way_in: thread::spawn(move || way_in(&map, &inside)),
+            });
+        }
     }
 
     /// Places all over the zones, with ways that never leave them.
@@ -199,8 +237,25 @@ mod tests {
         let wall = map.grid().cell_at(Vec2::new(-100.0, 0.0)).unwrap();
         let piece = barriers.piece_at(wall).unwrap();
         barriers.hit(&mut map, piece, f32::INFINITY);
-        zone.find_way_in(&map);
+        zone.open_hole();
+        for _ in 0..STEPS_FOR_SEARCH {
+            zone.follow_holes(&map);
+            assert!(!zone.hears(west), "the ways are taken at one certain step");
+        }
+        // Another wall falls before the search is over, so one more search follows.
+        let other = map.grid().cell_at(Vec2::new(100.0, 0.0)).unwrap();
+        let piece = barriers.piece_at(other).unwrap();
+        barriers.hit(&mut map, piece, f32::INFINITY);
+        zone.open_hole();
+        zone.follow_holes(&map);
         assert!(zone.way_in().direction(west).unwrap().x > 0.9);
+
+        let east = cell(&map, 150.0, 0.0);
+        assert!(zone.way_in().direction(east).unwrap().y.abs() > 0.5);
+        for _ in 0..STEPS_FOR_SEARCH {
+            zone.follow_holes(&map);
+        }
+        assert!(zone.way_in().direction(east).unwrap().x < -0.9);
     }
 
     #[test]

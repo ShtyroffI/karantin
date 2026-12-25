@@ -83,7 +83,7 @@ impl Crowd {
                 Some(Deed::Storm(troop)) => self.army.hit(troop, CLOCK_STEP),
                 Some(Deed::Break(piece)) => {
                     if self.barriers.hit(&mut self.map, piece, CLOCK_STEP) {
-                        self.surroundings.find_way_in(&self.map);
+                        self.surroundings.open_hole();
                     }
                 }
                 Some(Deed::ChooseGoal) => self.choose_goal(index),

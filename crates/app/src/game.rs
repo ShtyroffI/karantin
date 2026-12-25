@@ -13,7 +13,6 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::WindowId;
 
 use crate::controls::Controls;
-use crate::dev_menu::MenuRequest;
 use crate::frames::Pace;
 use crate::game_window::GameWindow;
 use crate::hud::HudButton;
@@ -81,10 +80,8 @@ impl Game {
         let limited = elapsed.min(LONGEST_FRAME);
         self.controls.advance(limited, &mut window.camera);
         window.overlay.update();
-        match window.dev_menu.update() {
-            Some(MenuRequest::NewGame) => self.play.button(HudButton::NewGame),
-            Some(MenuRequest::ShowNumbers) => self.play.show_new_numbers(),
-            None => {}
+        if window.dev_menu.wants_new_game() {
+            self.play.button(HudButton::NewGame);
         }
         let frame = Frame {
             elapsed: limited,

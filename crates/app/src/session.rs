@@ -298,11 +298,6 @@ impl Session {
         }
     }
 
-    /// The numbers of the troops have changed, so the plan means something else now.
-    pub fn show_new_numbers(&mut self) {
-        self.take_change(Ok(true));
-    }
-
     fn sell_everything(&mut self) {
         if matches!(self.stage, Stage::Preparation) {
             self.builder.put_away();

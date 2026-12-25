@@ -42,26 +42,47 @@ fn parse(text: &str) -> Result<Vec<(&'static Knob, f32)>, String> {
         let (name, value) = content
             .split_once('=')
             .ok_or_else(|| refuse("нужно «имя = число»"))?;
-        let (_, knob, lowest) = names
+        let entry = names
             .iter()
-            .find(|(known, ..)| known == name.trim())
+            .find(|entry| entry.name == name.trim())
             .ok_or_else(|| refuse("такого имени нет"))?;
         let value: f32 = value
             .trim()
             .replace(',', ".")
             .parse()
             .map_err(|_| refuse("это не число"))?;
-        if !(*lowest..=HIGHEST).contains(&value) {
+        let lowest = entry.lowest;
+        if !(lowest..=HIGHEST).contains(&value) {
             return Err(refuse(&format!("нужно число от {lowest} до {HIGHEST}")));
         }
-        values.push((*knob, value));
+        if entry.is_whole && value.fract() != 0.0 {
+            return Err(refuse("нужно целое число"));
+        }
+        values.push((entry.knob, value));
     }
     Ok(values)
 }
 
-/// Names in the file, and the lowest number with which the game still works.
-fn names() -> Vec<(String, &'static Knob, f32)> {
-    let mut names: Vec<(String, &'static Knob, f32)> = Vec::new();
+/// A number that may stand in the file.
+struct Entry {
+    name: String,
+    knob: &'static Knob,
+    /// The game still works with it.
+    lowest: f32,
+    /// Money, people and shots are not counted in parts.
+    is_whole: bool,
+}
+
+fn names() -> Vec<Entry> {
+    let mut names = Vec::new();
+    let mut add = |name: String, knob, lowest, is_whole| {
+        names.push(Entry {
+            name,
+            knob,
+            lowest,
+            is_whole,
+        });
+    };
     let troops = [
         ("гарнизон", TroopKind::Garrison),
         ("турель", TroopKind::Turret),
@@ -70,36 +91,41 @@ fn names() -> Vec<(String, &'static Knob, f32)> {
         ("склад", TroopKind::Depot),
     ];
     for (troop, kind) in troops {
-        let mut add = |name: &str, knob, lowest| {
-            names.push((format!("{troop}.{name}"), knob, lowest));
-        };
-        add("цена", prices::of_fighter(kind), 0.0);
-        add("дальность", kind.farthest(), 1.0);
+        let of = |name: &str| format!("{troop}.{name}");
+        let nearest = *kind.range(0.0).start();
+        add(of("цена"), prices::of_fighter(kind), 0.0, true);
+        add(of("дальность"), kind.farthest(), nearest + 1.0, false);
         if kind == TroopKind::Depot {
-            add("ящиков", kind.supply(), 1.0);
+            add(of("ящиков"), kind.supply(), 1.0, true);
             continue;
         }
-        add("меткость", kind.accuracy(), 0.0);
-        add("выстрелов_в_секунду", kind.shots_per_second(), 0.0);
-        add("патронов", kind.supply(), 1.0);
+        add(of("меткость"), kind.accuracy(), 0.0, false);
+        let rate = kind.shots_per_second();
+        add(of("выстрелов_в_секунду"), rate, 0.0, false);
+        add(of("патронов"), kind.supply(), 1.0, true);
         if let Some((shots, reload)) = kind.magazine() {
-            add("магазин", shots, 1.0);
-            add("перезарядка", reload, 0.0);
+            add(of("магазин"), shots, 1.0, true);
+            add(of("перезарядка"), reload, 0.0, false);
         }
     }
-    let mut add = |name: &str, knob, lowest| names.push((name.to_string(), knob, lowest));
-    add("стена.цена_метра", &prices::METRE_OF_WALL, 0.0);
-    add("стена.держит_секунд", &WALL_STRENGTH, 1.0);
-    add("ворота.цена", &prices::GATE, 0.0);
-    add("зомби.скорость", &ZOMBIE_HASTE, 0.0);
-    add("зомби.превращение", &SLOWEST_TURN, 0.0);
-    add("зомби.в_начале_вспышки", &FIRST_INFECTED, 1.0);
-    add("деньги.на_старте", &START_MONEY, 0.0);
-    add("деньги.за_выжившего", &PER_SURVIVOR, 0.0);
+    let others = [
+        ("стена.цена_метра", &prices::METRE_OF_WALL, 0.0, true),
+        ("стена.держит_секунд", &WALL_STRENGTH, 1.0, false),
+        ("ворота.цена", &prices::GATE, 0.0, true),
+        ("зомби.скорость", &ZOMBIE_HASTE, 0.0, false),
+        ("зомби.превращение", &SLOWEST_TURN, 0.0, false),
+        ("зомби.в_начале_вспышки", &FIRST_INFECTED, 1.0, true),
+        ("деньги.на_старте", &START_MONEY, 0.0, true),
+        ("деньги.за_выжившего", &PER_SURVIVOR, 0.0, true),
+    ];
+    for (name, knob, lowest, is_whole) in others {
+        add(name.to_string(), knob, lowest, is_whole);
+    }
     for (wave, number) in WAVES.iter().zip(1..) {
-        add(&format!("волна{number}.жителей"), &wave.residents, 1.0);
+        let of = |name: &str| format!("волна{number}.{name}");
+        add(of("жителей"), &wave.residents, 1.0, true);
         if let Some(reward) = &wave.reward {
-            add(&format!("волна{number}.награда"), reward, 0.0);
+            add(of("награда"), reward, 0.0, true);
         }
     }
     names
@@ -113,7 +139,7 @@ mod tests {
     fn the_file_of_the_project_holds_every_number_of_the_game() {
         let values = parse(include_str!("../../../balance.txt")).unwrap();
 
-        for (name, knob, _) in names() {
+        for Entry { name, knob, .. } in names() {
             let in_file = values.iter().find(|(known, _)| std::ptr::eq(*known, knob));
             let (_, value) = in_file.unwrap_or_else(|| panic!("{name} is not in the file"));
             assert_eq!(*value, knob.get(), "{name}");
@@ -137,6 +163,8 @@ mod tests {
         assert!(error("гарнизон.меткость").contains("нужно «имя = число»"));
         assert!(error("гарнизон.магазин = 0").contains("от 1 до 100000"));
         assert!(error("стена.держит_секунд = NaN").contains("от 1 до"));
+        assert!(error("стена.цена_метра = 0.5").contains("целое"));
+        assert!(error("миномёт.дальность = 80").contains("от 101 до"));
         assert!(error("гарнизон.цена = 1e30").contains("от 0 до"));
     }
 }

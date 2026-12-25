@@ -282,10 +282,6 @@ impl Play for DefencePlay {
         self.carry_out(command);
     }
 
-    fn show_new_numbers(&mut self) {
-        self.session.show_new_numbers();
-    }
-
     fn click(&mut self, window: &GameWindow, cursor: PhysicalPosition<f64>) {
         let command = self
             .pointer(window, cursor)

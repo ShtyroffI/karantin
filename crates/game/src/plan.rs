@@ -44,7 +44,7 @@ impl Plan {
         money: u32,
     ) -> Self {
         Self {
-            funds: money + worth(&ground, &defences),
+            funds: money.saturating_add(worth(&ground, &defences)),
             ground,
             residents,
             defences,

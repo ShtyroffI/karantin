@@ -100,8 +100,7 @@ pub struct Troop {
     /// The number of the house.
     pub house: usize,
     pub fighters: u32,
-    /// From the walls of the house, in metres.
-    range: RangeInclusive<f32>,
+    house_height: f32,
     /// Seconds of storm left for one zombie.
     strength: f32,
     /// Shots that are ready. Parts of a shot add up.
@@ -132,7 +131,7 @@ impl Troop {
             kind,
             house,
             fighters,
-            range: kind.range(building.height),
+            house_height: building.height,
             strength: kind.strength(fighters),
             ready_shots: 0.0,
             stock: Stock::new(kind, fighters),
@@ -152,6 +151,11 @@ impl Troop {
 
     pub fn supply(&self) -> Supply {
         self.stock.supply()
+    }
+
+    /// From the walls of the house, in metres.
+    fn range(&self) -> RangeInclusive<f32> {
+        self.kind.range(self.house_height)
     }
 
     /// Cells from which zombies storm the house.
@@ -199,17 +203,17 @@ impl Troop {
         self.stock.rest(seconds);
     }
 
-    /// Zombies within range, the nearest first, with their distances.
-    fn zombies_in_range(&self, people: &[Person]) -> Vec<(usize, f32)> {
-        let farthest = self.range.end() + self.reach;
-        let mut zombies: Vec<(usize, f32)> = people
+    /// Those of the zombies who are within range and still walk, the nearest first, with their
+    /// distances.
+    fn zombies_in_range(&self, zombies: &[(usize, Vec2)], people: &[Person]) -> Vec<(usize, f32)> {
+        let range = self.range();
+        let farthest = range.end() + self.reach;
+        let mut zombies: Vec<(usize, f32)> = zombies
             .iter()
-            .enumerate()
-            .filter(|(_, person)| person.health == Health::Zombie)
-            .map(|(index, person)| (index, person.ground()))
             .filter(|(_, place)| place.distance_squared(self.middle) <= farthest * farthest)
-            .map(|(index, place)| (index, self.nearest_wall(place).distance(place)))
-            .filter(|(_, distance)| self.range.contains(distance))
+            .filter(|&&(index, _)| people[index].health == Health::Zombie)
+            .map(|&(index, place)| (index, self.nearest_wall(place).distance(place)))
+            .filter(|(_, distance)| range.contains(distance))
             .collect();
         zombies.sort_by(|a, b| a.1.total_cmp(&b.1));
         zombies

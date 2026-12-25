@@ -19,14 +19,6 @@ const SLIDER_WIDTH: f64 = 130.0;
 const VALUE_WIDTH: f64 = 60.0;
 const ROW_SPACING: f64 = 1.0;
 
-/// What the menu asks of the game.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MenuRequest {
-    /// Some number has changed.
-    ShowNumbers,
-    NewGame,
-}
-
 struct Setting {
     name: &'static str,
     knob: &'static Knob,
@@ -202,16 +194,13 @@ impl Row {
         self.value.setStringValue(&NSString::from_str(&value));
     }
 
-    /// Tells whether the slider has been moved.
-    fn follow_slider(&mut self) -> bool {
+    fn follow_slider(&mut self) {
         let place = self.slider.doubleValue();
-        if place == self.seen {
-            return false;
+        if place != self.seen {
+            self.seen = place;
+            self.setting.knob.set(self.setting.rounded(place as f32));
+            self.show_value();
         }
-        self.seen = place;
-        self.setting.knob.set(self.setting.rounded(place as f32));
-        self.show_value();
-        true
     }
 }
 
@@ -284,23 +273,19 @@ impl DevMenu {
         !self.plate.isHidden() && NSPointInRect(point, self.plate.frame())
     }
 
-    /// Meant to be called every frame: passes the moved sliders to the game.
-    pub fn update(&mut self) -> Option<MenuRequest> {
-        if was_pushed(&self.new_game) {
-            return Some(MenuRequest::NewGame);
-        }
+    /// Meant to be called every frame: moves the numbers after the sliders and tells whether the
+    /// game must start anew.
+    pub fn wants_new_game(&mut self) -> bool {
         if was_pushed(&self.reset) {
             for row in &mut self.rows {
                 row.setting.knob.reset();
                 row.show_knob();
             }
-            return Some(MenuRequest::ShowNumbers);
         }
-        let mut has_changed = false;
         for row in &mut self.rows {
-            has_changed |= row.follow_slider();
+            row.follow_slider();
         }
-        has_changed.then_some(MenuRequest::ShowNumbers)
+        was_pushed(&self.new_game)
     }
 }
 
