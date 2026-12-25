@@ -8,13 +8,11 @@ mod mend;
 
 use std::sync::Arc;
 
-pub use mend::Mend;
-
 use game::{Outcome, Plan, Refusal, Tool, troop_price};
 use sim::crowd::Census;
 use sim::ground::Ground;
 use sim::survey::Survey;
-use sim::troops::{Supply, TroopKind};
+use sim::troops::TroopKind;
 use winit::keyboard::KeyCode;
 
 use crate::battle::{Battle, BattleReport, Stationed};
@@ -57,12 +55,17 @@ pub struct Session {
     /// What the plan means, counted again after each change because it takes a while.
     survey: Survey,
     coverage: f32,
+    /// The height of the tallest house of the arena, in metres.
+    tallest_house: f32,
     /// Grows with each change of the plan.
     revision: u64,
     stage: Stage,
     builder: Builder,
     pub clock: WorldClock,
     are_ranges_shown: bool,
+    are_heights_shown: bool,
+    /// The house whose card stays on the screen. Its troop may be gone already.
+    pinned: Option<usize>,
     notice: Option<Notice>,
     /// Counted from 0.
     wave: usize,
@@ -75,6 +78,7 @@ impl Session {
         Self {
             survey: ground.survey(plan.defences(), plan.residents()),
             coverage: plan.coverage(),
+            tallest_house: tallest_house(&ground),
             ground,
             plan,
             revision: 0,
@@ -82,6 +86,8 @@ impl Session {
             builder: Builder::default(),
             clock,
             are_ranges_shown: false,
+            are_heights_shown: false,
+            pinned: None,
             notice: None,
             wave: 0,
         }
@@ -103,6 +109,10 @@ impl Session {
         self.coverage
     }
 
+    pub fn tallest_house(&self) -> f32 {
+        self.tallest_house
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -117,6 +127,15 @@ impl Session {
 
     pub fn are_ranges_shown(&self) -> bool {
         self.are_ranges_shown
+    }
+
+    pub fn are_heights_shown(&self) -> bool {
+        self.are_heights_shown
+    }
+
+    /// The troop whose card stays on the screen.
+    pub fn pinned(&self) -> Option<Stationed> {
+        self.troop_in(self.pinned?)
     }
 
     pub fn notice(&self) -> Option<Notice> {
@@ -162,8 +181,10 @@ impl Session {
 
     pub fn key(&mut self, key: KeyCode) -> Option<Command> {
         match key {
-            KeyCode::Escape => self.builder.put_away(),
+            KeyCode::Escape if self.builder.tool().is_some() => self.builder.put_away(),
+            KeyCode::Escape => self.pinned = None,
             KeyCode::KeyC => self.are_ranges_shown = !self.are_ranges_shown,
+            KeyCode::KeyH => self.are_heights_shown = !self.are_heights_shown,
             _ => match self.stage {
                 Stage::Preparation => return self.preparation_key(key),
                 Stage::Battle(_) => self.battle_key(key),
@@ -177,12 +198,13 @@ impl Session {
         match button {
             HudButton::Tool(tool) => self.pick(tool),
             HudButton::ShowRanges => self.are_ranges_shown = !self.are_ranges_shown,
+            HudButton::ShowHeights => self.are_heights_shown = !self.are_heights_shown,
             HudButton::Ready => return self.ready(),
             HudButton::SellAll => self.sell_everything(),
             HudButton::Restart => return self.restart(),
             HudButton::Speed(speed) => self.clock.set_speed(speed),
             HudButton::OpenTroops => self.toggle_shop(),
-            HudButton::RepairAll | HudButton::RefillAll => self.mend_all(button),
+            HudButton::RepairAll | HudButton::RefillAll | HudButton::Refill => self.mend(button),
             HudButton::Next => return self.reward().map(|_| Command::NextWave),
             HudButton::NewGame => return Some(Command::StartOver),
         }
@@ -192,8 +214,11 @@ impl Session {
     /// A left click on the city.
     pub fn click(&mut self, pointer: &Pointer) -> Option<Command> {
         match self.stage {
-            Stage::Preparation if self.builder.tool().is_none() => {
-                self.mend(pointer);
+            Stage::Preparation | Stage::Battle(_) if self.builder.tool().is_none() => {
+                self.repair_under(pointer);
+                self.pinned = pointer
+                    .house
+                    .filter(|&house| self.troop_in(house).is_some());
                 None
             }
             Stage::Preparation => {
@@ -229,8 +254,11 @@ impl Session {
         };
         battle.report = report;
         if battle.report.aftermath.is_none() {
+            // Another troop in the same house later has to be pinned anew.
+            self.pinned = self.pinned().map(|troop| troop.house);
             return;
         }
+        self.pinned = None;
         if let Stage::Battle(mut battle) = std::mem::replace(&mut self.stage, Stage::Preparation) {
             battle.is_shop_open = false;
             let outcome = Outcome::new(battle.report.census);
@@ -292,6 +320,7 @@ impl Session {
                 self.coverage = self.plan.coverage();
                 self.revision += 1;
                 self.notice = None;
+                self.pinned = self.pinned().map(|troop| troop.house);
             }
             Ok(false) => self.forget_refusal(),
             Err(refusal) => self.notice = Some(Notice::Refused(refusal)),
@@ -338,6 +367,7 @@ impl Session {
         }
         self.stage = Stage::Preparation;
         self.builder.put_away();
+        self.pinned = None;
         self.notice = None;
         Some(Command::Restart)
     }
@@ -365,6 +395,14 @@ impl Session {
     }
 }
 
+fn tallest_house(ground: &Ground) -> f32 {
+    let houses = ground.city().buildings.iter();
+    houses
+        .filter(|house| ground.arena().contains(house.footprint.middle()))
+        .map(|house| house.height)
+        .fold(0.0, f32::max)
+}
+
 /// The troops as they are before the battle, with what they have left from the one before.
 fn planned_troops(ground: &Ground, plan: &Plan) -> Vec<Stationed> {
     let defences = plan.defences();
@@ -372,8 +410,7 @@ fn planned_troops(ground: &Ground, plan: &Plan) -> Vec<Stationed> {
         let left = defences.wear.troops.iter().find(|(of, _)| *of == house);
         let supply = left.and_then(|&(_, left)| {
             let footprint = &ground.house(house)?.footprint;
-            let full = kind.full_supply(kind.fighters(footprint.surface()));
-            Some(Supply { left, ..full })
+            Some(kind.worn_supply(kind.fighters(footprint.surface()), left))
         });
         Stationed {
             supply,

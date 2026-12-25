@@ -282,3 +282,81 @@ fn the_end_shows_the_result_and_a_restart_brings_the_plan_back() {
     assert_eq!(session.money(), money);
     assert!(session.troops().is_empty());
 }
+
+#[test]
+fn a_click_pins_the_card_of_a_troop_and_a_click_beside_or_escape_puts_it_away() {
+    let mut session = session();
+    session.key(KeyCode::Digit3);
+    session.click(&over(LARGE));
+    assert_eq!(session.pinned(), None, "the click has bought the troop");
+    session.key(KeyCode::Escape);
+    session.click(&over(SMALL));
+    assert_eq!(session.pinned(), None, "nobody lives there");
+
+    session.click(&over(LARGE));
+    assert_eq!(session.pinned().map(|troop| troop.house), Some(LARGE));
+    session.click(&at(300.0, 0.0));
+    assert_eq!(session.pinned(), None);
+
+    session.click(&over(LARGE));
+    session.key(KeyCode::Digit1);
+    session.key(KeyCode::Escape);
+    assert!(session.pinned().is_some(), "the tool goes first");
+    session.key(KeyCode::Escape);
+    assert_eq!(session.pinned(), None);
+}
+
+#[test]
+fn a_new_troop_in_a_sold_house_does_not_bring_the_old_card_back() {
+    let mut session = session();
+    session.key(KeyCode::Digit3);
+    session.click(&over(LARGE));
+    session.key(KeyCode::Escape);
+    session.click(&over(LARGE));
+    assert!(session.pinned().is_some());
+
+    session.right_click(&over(LARGE));
+    session.key(KeyCode::Digit1);
+    session.click(&over(LARGE));
+
+    assert_eq!(session.troops().len(), 1);
+    assert_eq!(session.pinned(), None);
+}
+
+#[test]
+fn a_pinned_card_goes_into_the_battle_and_ends_with_its_troop() {
+    let mut session = session();
+    session.key(KeyCode::Digit3);
+    session.click(&over(LARGE));
+    session.key(KeyCode::Escape);
+    session.click(&over(LARGE));
+    session.key(KeyCode::Space);
+    assert!(session.pinned().is_some());
+
+    session.take_report(report(1, 1, false));
+    assert_eq!(session.pinned(), None);
+    session.button(HudButton::OpenTroops);
+    session.button(HudButton::Tool(Tool::Troop(TroopKind::Turret)));
+    session.click(&over(LARGE));
+    assert_eq!(session.pinned(), None, "the new troop is another one");
+
+    session.button(HudButton::OpenTroops);
+    session.click(&over(LARGE));
+    assert!(session.pinned().is_some());
+    session.button(HudButton::Restart);
+    assert_eq!(session.pinned(), None);
+}
+
+#[test]
+fn heights_and_ranges_are_shown_before_and_in_the_battle() {
+    let mut session = session();
+    session.key(KeyCode::KeyH);
+    assert!(session.are_heights_shown() && !session.are_ranges_shown());
+    session.button(HudButton::ShowHeights);
+    assert!(!session.are_heights_shown());
+
+    session.key(KeyCode::Space);
+    session.key(KeyCode::KeyH);
+    session.key(KeyCode::KeyC);
+    assert!(session.are_heights_shown() && session.are_ranges_shown());
+}

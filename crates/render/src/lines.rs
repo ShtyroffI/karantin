@@ -9,16 +9,19 @@ const LINE_POINTS: f32 = 1.5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineColor {
     Zone,
-    Range,
     Forbidden,
+    /// The roof of the house that a card is about.
+    Roof,
 }
 
-/// A path on the ground. Metres.
+/// A level path. Metres.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub points: Vec<Vec2>,
     pub is_closed: bool,
     pub color: LineColor,
+    /// Above the ground.
+    pub height: f32,
 }
 
 impl Line {
@@ -68,7 +71,8 @@ pub fn line_strokes(lines: &[Line]) -> Vec<Stroke> {
         .flat_map(|line| {
             let color = color::line(line.color);
             line.pieces().map(move |(start, end)| {
-                Stroke::new(start.extend(0.0), end.extend(0.0), LINE_POINTS, color, 1.0)
+                let (start, end) = (start.extend(line.height), end.extend(line.height));
+                Stroke::new(start, end, LINE_POINTS, color, 1.0)
             })
         })
         .collect()
@@ -84,6 +88,7 @@ mod tests {
             points: vec![Vec2::new(-60.0, -10.0), Vec2::new(60.0, -10.0)],
             is_closed: false,
             color,
+            height: 0.0,
         }
     }
 
@@ -105,7 +110,7 @@ mod tests {
     fn a_line_is_as_thin_far_away_as_near() {
         let width = |distance| {
             let mut renderer = renderer(vec![]);
-            renderer.set_lines(&[across(LineColor::Range)]).unwrap();
+            renderer.set_lines(&[across(LineColor::Roof)]).unwrap();
             let picture = snapshot(&mut renderer, &camera(distance, 0.0));
             (0..SIDE)
                 .filter(|&row| color_at(&picture, MIDDLE, row)[0] > 120)
@@ -114,6 +119,24 @@ mod tests {
 
         assert!((2..=4).contains(&width(100.0)));
         assert!((2..=4).contains(&width(4000.0)));
+    }
+
+    #[test]
+    fn a_line_at_a_height_lies_on_the_roof() {
+        let camera = camera(300.0, 0.8);
+        let mut renderer = renderer(vec![]);
+        let line = Line {
+            height: 40.0,
+            ..across(LineColor::Roof)
+        };
+
+        renderer.set_lines(&[line]).unwrap();
+        let picture = snapshot(&mut renderer, &camera);
+
+        let [on_the_line, below] =
+            [40.0, 0.0].map(|up| color_of(&picture, &camera, Vec3::new(0.0, -10.0, up)));
+        assert!(on_the_line[0] > 200);
+        assert!(below[0] < 100);
     }
 
     #[test]

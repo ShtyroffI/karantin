@@ -42,14 +42,22 @@ impl Painter {
         label.frame().size.width.ceil()
     }
 
-    /// Removes the old views of a drawing and adds the views of the new screen on top.
-    pub fn replace(&self, drawing: &mut Drawing, screen: Screen) {
+    /// Removes the old views of a drawing and adds the views of the new screen under this view,
+    /// or on top.
+    pub fn replace(&self, drawing: &mut Drawing, screen: Screen, above: Option<&NSView>) {
         for view in drawing.views.drain(..) {
             view.removeFromSuperview();
         }
         drawing.views = screen.items.iter().map(|item| self.view(item)).collect();
         for view in &drawing.views {
-            self.window_view.addSubview(view);
+            match above {
+                Some(above) => self.window_view.addSubview_positioned_relativeTo(
+                    view,
+                    NSWindowOrderingMode::Below,
+                    Some(above),
+                ),
+                None => self.window_view.addSubview(view),
+            }
         }
         drawing.screen = screen;
     }
@@ -119,6 +127,10 @@ fn box_colors(style: BoxStyle) -> (Retained<NSColor>, Option<Retained<NSColor>>)
         BoxStyle::Troops => bordered(BUTTON_FILL, BLUE_BORDER),
         BoxStyle::TroopsOpen => bordered((52, 82, 134), BRIGHT),
         BoxStyle::Mark(kind) => flat(troop_color(kind)),
+        BoxStyle::Shade([red, green, blue]) => flat((red, green, blue)),
+        BoxStyle::BarTrack => flat((52, 56, 68)),
+        BoxStyle::Bar => flat((255, 217, 112)),
+        BoxStyle::BarReload => flat((120, 170, 255)),
     }
 }
 

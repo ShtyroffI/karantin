@@ -42,10 +42,34 @@ pub fn screen(state: &HudState, window: NSSize, measure: &Measure) -> Screen {
     screen
 }
 
-pub fn tip(point: NSPoint, text: &str, window: NSSize, measure: &Measure) -> Screen {
-    let width = measure(text, TextStyle::Body) + 2.0 * PLATE_PADDING.width;
-    let height = TextStyle::Body.line_height() + 2.0 * PLATE_PADDING.height;
-    // Goes to the other side of the cursor at the edge of the window.
+/// How much of the bottom of the window is taken in its left and in its right corner.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Bottom {
+    pub left: f64,
+    pub right: f64,
+}
+
+pub fn bottom(state: &HudState, window: NSSize) -> Bottom {
+    let strip = strip::height(window);
+    match state {
+        HudState::Preparation(_) => Bottom {
+            left: strip,
+            right: strip,
+        },
+        HudState::Battle(battle) => {
+            let shop = battle.shop.as_ref().map_or(0.0, |_| strip);
+            Bottom {
+                left: shop,
+                right: shop.max(MARGIN + CONTROLS_HEIGHT),
+            }
+        }
+        HudState::Result(_) => Bottom::default(),
+    }
+}
+
+/// The top left corner of a plate of this size. It goes to the other side of the cursor at the
+/// edge of the window.
+pub fn beside_cursor(cursor: NSPoint, size: NSSize, window: NSSize) -> NSPoint {
     let beside = |cursor: f64, length: f64, limit: f64| {
         let after = cursor + TIP_OFFSET;
         if after + length <= limit {
@@ -54,8 +78,16 @@ pub fn tip(point: NSPoint, text: &str, window: NSSize, measure: &Measure) -> Scr
             (cursor - TIP_OFFSET - length).max(0.0)
         }
     };
-    let left = beside(point.x, width, window.width).round();
-    let top = beside(point.y, height, window.height).round();
+    NSPoint::new(
+        beside(cursor.x, size.width, window.width).round(),
+        beside(cursor.y, size.height, window.height).round(),
+    )
+}
+
+pub fn tip(point: NSPoint, text: &str, window: NSSize, measure: &Measure) -> Screen {
+    let width = measure(text, TextStyle::Body) + 2.0 * PLATE_PADDING.width;
+    let height = TextStyle::Body.line_height() + 2.0 * PLATE_PADDING.height;
+    let NSPoint { x: left, y: top } = beside_cursor(point, NSSize::new(width, height), window);
     let mut screen = Screen::default();
     screen.add_box(rect(left, top, width, height), BoxStyle::Plate);
     screen.add_text(text, TextStyle::Body, measure, |_| {

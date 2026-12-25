@@ -7,49 +7,45 @@ use crate::builder::WALL_REACH_POINTS;
 use crate::hud::HudButton;
 use crate::pointer::Pointer;
 
-/// What a left click without a tool repairs or refills.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Mend {
-    Refill { house: usize, price: u32 },
-    Repair(WornWall),
-}
-
 impl Session {
-    /// A house with troops is about its troop, and any other place about the wall there.
-    pub fn mend_under(&self, pointer: &Pointer) -> Option<Mend> {
+    /// The wall that a left click without a tool repairs. A house with troops lies over walls.
+    pub fn repair_offer(&self, pointer: &Pointer) -> Option<WornWall> {
         if !matches!(self.stage, Stage::Preparation) || self.builder.tool().is_some() {
             return None;
         }
-        let house = pointer
+        let is_over_troop = pointer
             .house
-            .filter(|&house| self.plan.troop_in(house).is_some());
-        match house {
-            Some(house) => {
-                let price = self.plan.house_refill_price(house);
-                (price > 0).then_some(Mend::Refill { house, price })
-            }
-            None => {
-                let reach = pointer.reach(WALL_REACH_POINTS);
-                self.plan.worn_wall(pointer.ground, reach).map(Mend::Repair)
-            }
+            .is_some_and(|house| self.plan.troop_in(house).is_some());
+        if is_over_troop {
+            return None;
+        }
+        let reach = pointer.reach(WALL_REACH_POINTS);
+        self.plan.worn_wall(pointer.ground, reach)
+    }
+
+    /// The price of a refill of the troop in this house. Zero when there is nothing to pay for.
+    pub fn refill_price(&self, house: usize) -> u32 {
+        match self.stage {
+            Stage::Preparation => self.plan.house_refill_price(house),
+            Stage::Battle(_) | Stage::Result(..) => 0,
         }
     }
 
-    pub(super) fn mend(&mut self, pointer: &Pointer) {
-        let done = match self.mend_under(pointer) {
-            Some(Mend::Refill { house, .. }) => self.plan.refill_house(house),
-            Some(Mend::Repair(wall)) => self.plan.repair_wall(wall.edge),
-            None => return,
-        };
-        self.take_change(done.map(|()| true));
+    pub(super) fn repair_under(&mut self, pointer: &Pointer) {
+        if let Some(wall) = self.repair_offer(pointer) {
+            let done = self.plan.repair_wall(wall.edge);
+            self.take_change(done.map(|()| true));
+        }
     }
 
-    pub(super) fn mend_all(&mut self, button: HudButton) {
+    pub(super) fn mend(&mut self, button: HudButton) {
         if !matches!(self.stage, Stage::Preparation) {
             return;
         }
-        let done = match button {
-            HudButton::RepairAll => self.plan.repair_all(),
+        let done = match (button, self.pinned) {
+            (HudButton::RepairAll, _) => self.plan.repair_all(),
+            (HudButton::Refill, Some(house)) => self.plan.refill_house(house),
+            (HudButton::Refill, None) => return,
             _ => self.plan.refill_all(),
         };
         self.take_change(done.map(|()| true));

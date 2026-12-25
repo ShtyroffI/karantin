@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::time::Duration;
 
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_metal::*;
@@ -19,11 +19,12 @@ use crate::dots::{Dot, DotView, LoadedDots};
 use crate::effects::{Blast, Effect, EffectShapes};
 use crate::error::RenderError;
 use crate::ground_marks::{GroundMarks, LoadedMarks};
-use crate::houses::{HousePaint, painted_mesh};
+use crate::houses::{HousePaint, heights_mesh, painted_mesh};
 use crate::lines::{Line, Stroke, line_strokes};
 use crate::list::LoadedList;
 use crate::mesh::{Mesh, Vertex};
 use crate::pipeline::{COLOR_FORMAT, Layer, Layers};
+use crate::ranges::{LoadedRanges, Reach};
 use crate::surface::WindowSurface;
 use crate::targets::{PixelSize, Targets, texture_descriptor};
 
@@ -67,9 +68,14 @@ pub struct Renderer {
     standing: LoadedMesh,
     /// Kept to paint houses.
     buildings: Vec<Building>,
+    /// From the middle of the map to its north-east corner.
+    half_map: Vec2,
     arena: Arena,
     ground_marks: Option<LoadedMarks>,
+    heights: LoadedMesh,
     painted: LoadedMesh,
+    ranges: Option<LoadedRanges>,
+    hovered_range: Option<LoadedRanges>,
     barrier_strips: LoadedList<BarrierVertex>,
     barrier_glows: LoadedList<BarrierVertex>,
     lines: LoadedList<Stroke>,
@@ -99,9 +105,13 @@ impl Renderer {
             ground: LoadedMesh::new(&device, &mesh.ground)?,
             standing: LoadedMesh::new(&device, &mesh.standing)?,
             buildings: city.buildings.clone(),
+            half_map: city.size / 2.0,
             arena: Arena::everywhere(),
             ground_marks: None,
+            heights: LoadedMesh::default(),
             painted: LoadedMesh::default(),
+            ranges: None,
+            hovered_range: None,
             barrier_strips: LoadedList::default(),
             barrier_glows: LoadedList::default(),
             lines: LoadedList::default(),
@@ -138,6 +148,34 @@ impl Renderer {
         Ok(())
     }
 
+    /// Colours the houses of the arena by their height, under the painted ones. Call again
+    /// after the arena changes.
+    pub fn show_heights(&mut self, is_shown: bool) -> Result<(), RenderError> {
+        let mesh = if is_shown {
+            heights_mesh(&self.buildings, self.arena)
+        } else {
+            Mesh::default()
+        };
+        self.heights = LoadedMesh::new(&self.device, &mesh)?;
+        Ok(())
+    }
+
+    /// Tints and outlines what the troops reach. Replaces the ranges given before.
+    pub fn set_ranges(&mut self, all: &[Reach]) -> Result<(), RenderError> {
+        self.ranges =
+            LoadedRanges::in_kind_colors(&self.device, all, &self.buildings, self.half_map)?;
+        Ok(())
+    }
+
+    /// Outlines the range of the troop under the cursor. `None` removes the outline.
+    pub fn set_hovered_range(&mut self, one: Option<&Reach>) -> Result<(), RenderError> {
+        self.hovered_range = one
+            .map(|one| LoadedRanges::hovered(&self.device, one, &self.buildings, self.half_map))
+            .transpose()?
+            .flatten();
+        Ok(())
+    }
+
     /// Paints whole houses. Replaces the paint given before. The key is the index in
     /// `CityMap::buildings`.
     pub fn paint_houses(&mut self, paints: &[(usize, HousePaint)]) -> Result<(), RenderError> {
@@ -153,7 +191,7 @@ impl Renderer {
         Ok(())
     }
 
-    /// Thin bright lines on the ground, over everything: ranges, the zone being drawn.
+    /// Thin bright lines over everything: the zone being drawn, the roof of a chosen house.
     /// Replaces the lines given before.
     pub fn set_lines(&mut self, lines: &[Line]) -> Result<(), RenderError> {
         self.lines = LoadedList::new(&self.device, &line_strokes(lines), "lines")?;
@@ -283,8 +321,12 @@ impl Renderer {
             }
             None => self.ground.draw(encoder, &self.layers.ground),
         }
+        if let Some(ranges) = &self.ranges {
+            ranges.draw(encoder, &self.layers.range_fill);
+        }
         self.standing.draw(encoder, &self.layers.shadow);
         self.standing.draw(encoder, &self.layers.standing);
+        self.heights.draw(encoder, &self.layers.painted);
         self.painted.draw(encoder, &self.layers.painted);
     }
 
@@ -298,6 +340,9 @@ impl Renderer {
         set_blast_style(encoder);
         draw_quads(encoder, &self.blasts, &self.layers.blasts);
         draw_quads(encoder, &self.shots, &self.layers.shots);
+        for ranges in [&self.ranges, &self.hovered_range].into_iter().flatten() {
+            ranges.draw(encoder, &self.layers.range_outline);
+        }
         draw_quads(encoder, &self.lines, &self.layers.lines);
     }
 

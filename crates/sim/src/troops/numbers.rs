@@ -109,6 +109,12 @@ static DEPOT: Numbers = Numbers {
     magazine: None,
 };
 
+/// What a house of this height adds to the range of the troops that gain from it, in metres.
+pub fn height_bonus(house_height: f32) -> f32 {
+    let metres_above = house_height - LOW_HOUSE;
+    (metres_above * RANGE_PER_METRE_OF_HEIGHT).clamp(0.0, LARGEST_HEIGHT_BONUS)
+}
+
 impl TroopKind {
     pub(super) fn numbers(self) -> &'static Numbers {
         match self {
@@ -123,13 +129,16 @@ impl TroopKind {
     /// How far it shoots or brings ammunition from a house of this height, in metres.
     pub fn range(self, house_height: f32) -> RangeInclusive<f32> {
         let numbers = self.numbers();
-        let bonus = if numbers.gains_range_with_height {
-            let metres_above = house_height - LOW_HOUSE;
-            (metres_above * RANGE_PER_METRE_OF_HEIGHT).clamp(0.0, LARGEST_HEIGHT_BONUS)
+        numbers.nearest..=numbers.farthest.get() + self.height_bonus(house_height)
+    }
+
+    /// The part of its range that it owes to the height of the house, in metres.
+    pub fn height_bonus(self, house_height: f32) -> f32 {
+        if self.numbers().gains_range_with_height {
+            height_bonus(house_height)
         } else {
             0.0
-        };
-        numbers.nearest..=numbers.farthest.get() + bonus
+        }
     }
 
     /// How far it shoots from a low house, in metres.

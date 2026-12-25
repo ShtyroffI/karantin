@@ -65,6 +65,7 @@ impl Game {
 
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
         let mut window = GameWindow::open(event_loop, &self.city, self.play.help())?;
+        window.dev_menu.offer_new_game(self.play.can_start_over());
         self.play.open(&mut window)?;
         window.request_frame();
         self.window = Some(window);

@@ -3,8 +3,9 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use sim::troops::TroopKind;
 
 use super::*;
+use crate::hud::plates::{self, CardPlace};
 use crate::hud::screen::Item;
-use crate::hud::{Price, Prices, ShopState};
+use crate::hud::{CardBar, CardRow, CardState, LegendState, LegendStep, Price, Prices, ShopState};
 
 const WIDE: NSSize = NSSize::new(1440.0, 874.0);
 const SMALLEST: NSSize = NSSize::new(640.0, 400.0);
@@ -53,6 +54,7 @@ fn preparation() -> HudState {
         largest_coverage: 30,
         safe: 22,
         are_ranges_shown: false,
+        are_heights_shown: true,
         message: Some("Не хватает денег".to_string()),
     })
 }
@@ -87,6 +89,48 @@ fn result(is_victory: bool) -> HudState {
         ],
         buttons,
     })
+}
+
+/// As long as a card can be.
+fn card() -> CardState {
+    let row = |name, value: &str| CardRow {
+        name,
+        value: value.to_string(),
+        is_bad: false,
+    };
+    CardState {
+        kind: TroopKind::Garrison,
+        title: "Гарнизон, 20 бойцов".to_string(),
+        bar: CardBar {
+            part: 0.5,
+            is_reloading: false,
+        },
+        rows: vec![
+            row("Магазин", "300 из 600"),
+            row("Патроны", "1500 из 1800"),
+            row("Дальность", "160 м, высота +60"),
+            row("Меткость", "60%"),
+            row("Стрельба", "20 × 51 в минуту"),
+            row("Прочность дома", "100%"),
+            row("Стоимость", "$300"),
+        ],
+        refill: Some(Price {
+            text: "$150".to_string(),
+            is_affordable: true,
+        }),
+    }
+}
+
+fn legend() -> LegendState {
+    let step = |metres: u32| LegendStep {
+        color: [0, 0, 0],
+        metres: metres.to_string(),
+        bonus: "+60".to_string(),
+    };
+    LegendState {
+        tallest: "самый высокий 103 м".to_string(),
+        steps: [4, 7, 10, 15, 22, 32, 50, 100].map(step).to_vec(),
+    }
 }
 
 fn texts(screen: &Screen) -> Vec<(&str, TextStyle)> {
@@ -136,7 +180,27 @@ fn overlap(a: NSRect, b: NSRect) -> bool {
 }
 
 fn assert_nothing_overlaps(state: &HudState, window: NSSize) {
-    let screen = screen(state, window, &measure);
+    let mut screen = screen(state, window, &measure);
+    let bottom = bottom(state, window);
+    let (has_plates, card) = match state {
+        HudState::Preparation(_) => (true, card()),
+        // In the lowest windows the card covers the census while the shop is open.
+        HudState::Battle(battle) => {
+            let has_room = battle.shop.is_none() || window.height > 435.0;
+            let refill = None;
+            (has_room, CardState { refill, ..card() })
+        }
+        HudState::Result(_) => (false, card()),
+    };
+    if has_plates {
+        let place = CardPlace::Corner {
+            above_bottom: bottom.right,
+        };
+        let card = plates::card(&card, place, window, &measure);
+        let legend = plates::legend(&legend(), bottom.left, window, &measure);
+        screen.items.extend(card.items);
+        screen.items.extend(legend.items);
+    }
     let buttons: Vec<_> = buttons(&screen)
         .into_iter()
         .map(|(.., frame)| frame)
@@ -193,9 +257,8 @@ fn the_column_of_repairs_lists_only_what_there_is_to_do() {
         unreachable!()
     };
     state.refill = None;
-    let screen_of = |state: &PreparationState| {
-        screen(&HudState::Preparation(state.clone()), SMALLEST, &measure)
-    };
+    let screen_of =
+        |state: &PreparationState| screen(&HudState::Preparation(state.clone()), WIDE, &measure);
 
     let one = screen_of(&state);
     assert!(texts(&one).contains(&("РЕМОНТ", TextStyle::Header)));
@@ -248,12 +311,12 @@ fn preparation_tells_the_coverage_the_prices_and_the_money() {
 
 #[test]
 fn each_button_of_the_preparation_is_found_under_its_middle() {
-    // Five troops, three buildings, the ranges, the two repairs, the start and the sale.
+    // Five troops, three buildings, two views, the two repairs, the start and the sale.
     for window in [SMALLEST, WIDE] {
         let screen = screen(&preparation(), window, &measure);
         let buttons = buttons(&screen);
 
-        assert_eq!(buttons.len(), 13);
+        assert_eq!(buttons.len(), 14);
         for (button, _, frame) in buttons {
             assert_eq!(screen.button_at(centre(frame)), Some(button));
             assert_is_inside(frame, window);
@@ -410,4 +473,47 @@ fn the_tip_stays_inside_the_window() {
         assert!(frame.origin.y >= 0.0 && frame.origin.y + frame.size.height <= WIDE.height);
         assert!(!overlap(*frame, rect(point.x, point.y, 1.0, 1.0)));
     }
+}
+
+#[test]
+fn the_bar_of_a_card_is_as_long_as_what_is_loaded() {
+    let bar = |part| {
+        let mut state = card();
+        state.bar.part = part;
+        let place = CardPlace::Corner { above_bottom: 0.0 };
+        let screen = plates::card(&state, place, WIDE, &measure);
+        let width = |wanted| {
+            screen.items.iter().find_map(|item| match item {
+                Item::Box { frame, style, .. } if *style == wanted => Some(frame.size.width),
+                _ => None,
+            })
+        };
+        (width(BoxStyle::Bar), width(BoxStyle::BarTrack).unwrap())
+    };
+
+    let (half, track) = bar(0.5);
+    assert_eq!(half, Some((track / 2.0).round()));
+    assert_eq!(bar(1.0).0, Some(track.round()));
+    assert_eq!(bar(0.0).0, None);
+}
+
+#[test]
+fn only_a_pinned_card_has_a_button_and_both_tell_the_price_of_a_refill() {
+    let corner = CardPlace::Corner { above_bottom: 87.0 };
+    let pinned = plates::card(&card(), corner, SMALLEST, &measure);
+    let [(button, _, frame)] = buttons(&pinned)[..] else {
+        panic!("expected one button");
+    };
+    assert_eq!(button, HudButton::Refill);
+    assert_eq!(pinned.button_at(centre(frame)), Some(button));
+    assert!(texts(&pinned).contains(&("Пополнить, $150", TextStyle::Body)));
+
+    let cursor = CardPlace::Cursor(NSPoint::new(630.0, 390.0));
+    let hovered = plates::card(&card(), cursor, SMALLEST, &measure);
+    assert!(buttons(&hovered).is_empty());
+    assert!(texts(&hovered).contains(&("$150", TextStyle::Body)));
+    let Some(Item::Box { frame, .. }) = hovered.items.first() else {
+        panic!("the card has no plate");
+    };
+    assert_is_inside(*frame, SMALLEST);
 }

@@ -58,5 +58,6 @@ pub fn troop_price(ground: &Ground, kind: TroopKind, house: usize) -> Result<u32
 /// The price of walls along these edges. Houses and water on the way are free.
 pub fn wall_price(ground: &Ground, edges: impl IntoIterator<Item = Edge>) -> u32 {
     let metres: f32 = edges.into_iter().map(|edge| ground.wall_length(edge)).sum();
-    metres.round() as u32 * Prices::metre_of_wall()
+    // The player may set any price of a metre, and walls may be kilometres long.
+    (metres.round() as u32).saturating_mul(Prices::metre_of_wall())
 }

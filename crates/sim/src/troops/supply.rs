@@ -4,12 +4,29 @@ use super::numbers::SECONDS_PER_CRATE;
 use super::{Troop, TroopKind};
 
 /// What a troop still has: shots of a shooter, crates of a depot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Supply {
+    /// With the shots in the magazine.
     pub left: u32,
     pub full: u32,
-    /// The whole house is silent for a moment, though it has shots left.
-    pub is_reloading: bool,
+    /// `None` when the troop shoots without pauses.
+    pub magazine: Option<Loaded>,
+}
+
+/// The magazines of the whole house taken together.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Loaded {
+    pub shots: u32,
+    pub size: u32,
+    /// The passed part of the reload, from 0 to 1. The house is silent until it is over.
+    pub reload: Option<f32>,
+}
+
+impl Supply {
+    pub fn is_reloading(&self) -> bool {
+        self.magazine
+            .is_some_and(|magazine| magazine.reload.is_some())
+    }
 }
 
 /// Seconds that are left to wait.
@@ -42,6 +59,17 @@ struct Magazine {
     lull: Countdown,
 }
 
+impl Magazine {
+    fn state(&self) -> Loaded {
+        let passed = || (1.0 - self.reload.0 / self.reload_seconds).clamp(0.0, 1.0);
+        Loaded {
+            shots: self.loaded,
+            size: self.size,
+            reload: (!self.reload.is_over()).then(passed),
+        }
+    }
+}
+
 pub(super) struct Stock {
     /// With the shots in the magazine.
     left: u32,
@@ -52,7 +80,7 @@ pub(super) struct Stock {
 impl Stock {
     pub fn new(kind: TroopKind, fighters: u32) -> Self {
         let numbers = kind.numbers();
-        let full = kind.full_supply(fighters).full;
+        let full = kind.supply().whole() * fighters;
         let magazine = numbers.magazine.as_ref().map(|magazine| Magazine {
             size: magazine.shots.whole() * fighters,
             loaded: full.min(magazine.shots.whole() * fighters),
@@ -68,11 +96,10 @@ impl Stock {
     }
 
     pub fn supply(&self) -> Supply {
-        let is_reloading = |magazine: &Magazine| !magazine.reload.is_over();
         Supply {
             left: self.left,
             full: self.full,
-            is_reloading: self.magazine.as_ref().is_some_and(is_reloading),
+            magazine: self.magazine.as_ref().map(Magazine::state),
         }
     }
 

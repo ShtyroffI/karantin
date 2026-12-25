@@ -1,30 +1,31 @@
-//! Turns the state of the game into what is shown: the panel, the tip, lines, painted houses,
-//! walls and marks on the ground.
+//! Turns the state of the game into what is shown: the panel, the tip, the cards, lines, ranges,
+//! painted houses, walls and marks on the ground.
 
+mod card;
 mod mend;
 mod result;
 
-use std::f32::consts::TAU;
-
 use game::{LARGEST_COVERAGE, Prices, Refusal, Tool, walls_with_corner};
 use glam::Vec2;
-use render::{BarrierShape, GroundMark, GroundMarks, HousePaint, Line, LineColor};
+use render::{
+    BarrierShape, GroundMark, GroundMarks, HEIGHT_STEPS, HousePaint, Line, LineColor, Reach,
+};
 use sim::barriers;
 use sim::crowd::Census;
 use sim::defences::{Defences, Edge};
 use sim::survey::{Prospect, Survey};
-use sim::troops::TroopKind;
+use sim::troops::{TroopKind, height_bonus};
 
 use crate::battle::{Battle, Stationed};
 use crate::builder::WALL_REACH_POINTS;
-use crate::hud::{self, BattleState, HudState, PreparationState, ShopState};
+use crate::hud::{
+    self, BattleState, CardState, HudState, LegendState, LegendStep, PreparationState, ShopState,
+    Tip,
+};
 use crate::pointer::Pointer;
 use crate::session::{Notice, Session, Stage};
 use crate::words;
 use crate::world;
-
-/// Directions in which the outline of a range is drawn.
-const RANGE_POINTS: usize = 64;
 
 pub fn hud_state(session: &Session) -> HudState {
     match session.stage() {
@@ -40,6 +41,7 @@ pub fn hud_state(session: &Session) -> HudState {
                 session.plan().residents().len(),
             ),
             are_ranges_shown: session.are_ranges_shown(),
+            are_heights_shown: session.are_heights_shown(),
             message: message(session),
         }),
         Stage::Battle(battle) => HudState::Battle(battle_state(session, battle)),
@@ -47,16 +49,41 @@ pub fn hud_state(session: &Session) -> HudState {
     }
 }
 
-/// The small plate beside the cursor.
-pub fn tip(session: &Session, pointer: &Pointer) -> Option<String> {
+/// The small plate beside the cursor: the card of the troop there, or a line about what a click
+/// would do.
+pub fn tip(session: &Session, pointer: &Pointer) -> Option<Tip> {
+    match pointer.house.and_then(|house| told_troop(session, house)) {
+        // It is on the screen already.
+        Some(troop) if session.pinned().is_some_and(|own| own.house == troop.house) => None,
+        Some(troop) => Some(Tip::Card(card::card(session, troop))),
+        None => text_tip(session, pointer).map(Tip::Text),
+    }
+}
+
+/// The card that a click has left on the screen.
+pub fn pinned_card(session: &Session) -> Option<CardState> {
+    session.pinned().map(|troop| card::card(session, troop))
+}
+
+/// The scale of the colours of the houses, while they show heights.
+pub fn legend(session: &Session) -> Option<LegendState> {
+    let step = |&(metres, color): &(f32, [u8; 3])| LegendStep {
+        color,
+        metres: format!("{metres}"),
+        bonus: format!("+{:.0}", height_bonus(metres)),
+    };
+    session.are_heights_shown().then(|| LegendState {
+        tallest: format!("самый высокий {:.0} м", session.tallest_house()),
+        steps: HEIGHT_STEPS.iter().map(step).collect(),
+    })
+}
+
+fn text_tip(session: &Session, pointer: &Pointer) -> Option<String> {
     let builder = session.builder();
     match builder.tool() {
         None => mend::tip(session, pointer),
         Some(Tool::Troop(kind)) => {
             let house = pointer.house?;
-            if let Some(troop) = told_troop(session, house) {
-                return Some(state_tip(session, troop));
-            }
             Some(match session.check_troop(kind, house) {
                 Ok(price) => troop_tip(session, kind, house, price),
                 Err(refusal) => words::refusal(refusal).to_string(),
@@ -95,7 +122,7 @@ fn zone_tip(session: &Session, pointer: &Pointer) -> Option<String> {
     })
 }
 
-/// The troop in this house that the tip tells about. With a tool in the preparation the tip is
+/// The troop in this house that the card tells about. With a tool in the preparation the tip is
 /// about buying, not about who stands there.
 fn told_troop(session: &Session, house: usize) -> Option<Stationed> {
     let is_preparation = matches!(session.stage(), Stage::Preparation);
@@ -103,13 +130,37 @@ fn told_troop(session: &Session, house: usize) -> Option<Stationed> {
     session.troop_in(house).filter(|_| !is_buying)
 }
 
-/// Ranges of the troops and what is being drawn.
+/// How far all troops reach, while that is shown.
+pub fn ranges(session: &Session) -> Vec<Reach> {
+    if !session.are_ranges_shown() {
+        return Vec::new();
+    }
+    let troops = session.troops().into_iter();
+    troops
+        .map(|troop| reach(session, troop.kind, troop.house))
+        .collect()
+}
+
+/// How far the troop under the cursor reaches, or the one that a click would put there.
+pub fn hovered_range(session: &Session, pointer: Option<&Pointer>) -> Option<Reach> {
+    let house = pointer?.house?;
+    let told = told_troop(session, house).map(|troop| troop.kind);
+    let kind = match session.builder().tool() {
+        Some(Tool::Troop(kind)) => told.unwrap_or(kind),
+        Some(_) => return None,
+        None => told?,
+    };
+    Some(reach(session, kind, house))
+}
+
+/// What is being drawn, and the outlines of the houses that have to stand out.
 pub fn lines(session: &Session, pointer: Option<&Pointer>) -> Vec<Line> {
     let mut lines = Vec::new();
-    if session.are_ranges_shown() {
-        for troop in session.troops() {
-            lines.extend(ranges(session, troop.kind, troop.house));
-        }
+    lines.extend(session.pinned().and_then(|troop| roof(session, troop)));
+    if session.are_heights_shown() {
+        // The blue of a turret is lost among the blue of the heights.
+        let troops = session.troops().into_iter();
+        lines.extend(troops.filter_map(|troop| roof(session, troop)));
     }
     let builder = session.builder();
     if builder.corners().len() > 1 {
@@ -117,24 +168,22 @@ pub fn lines(session: &Session, pointer: Option<&Pointer>) -> Vec<Line> {
             points: builder.corners().to_vec(),
             is_closed: false,
             color: LineColor::Zone,
+            height: 0.0,
         });
     }
-    let Some(pointer) = pointer else {
-        return lines;
-    };
-    if let Some(house) = pointer.house {
-        let told = told_troop(session, house).map(|troop| troop.kind);
-        let kind = match builder.tool() {
-            Some(Tool::Troop(kind)) => Some(told.unwrap_or(kind)),
-            Some(_) => None,
-            None => told,
-        };
-        if let Some(kind) = kind {
-            lines.extend(ranges(session, kind, house));
-        }
-    }
-    lines.extend(edge_to_cursor(session, pointer));
+    lines.extend(pointer.and_then(|pointer| edge_to_cursor(session, pointer)));
     lines
+}
+
+/// The outline of the roof over this troop.
+fn roof(session: &Session, troop: Stationed) -> Option<Line> {
+    let building = session.ground().house(troop.house)?;
+    Some(Line {
+        points: building.footprint.outline().to_vec(),
+        is_closed: true,
+        color: LineColor::Roof,
+        height: building.height,
+    })
 }
 
 /// Houses with troops, and the house under a troop tool.
@@ -282,24 +331,14 @@ fn part(count: usize, all: usize) -> u32 {
 
 /// A troop that can be put here and its price.
 fn troop_tip(session: &Session, kind: TroopKind, house: usize, price: u32) -> String {
-    let name = words::troop_name(kind);
-    let tip = if kind == TroopKind::Garrison {
-        let fighters = words::fighters(fighters_in(session, kind, house));
-        format!("{name}, {fighters}, ${price}")
+    let name = words::troop_title(kind, fighters_in(session, kind, house));
+    let range = words::range(kind, height_of(session, house));
+    let verb = if kind == TroopKind::Depot {
+        "возит"
     } else {
-        format!("{name}, ${price}")
+        "бьёт"
     };
-    words::with_range(tip, kind, height_of(session, house))
-}
-
-/// A troop that stands in a house.
-fn state_tip(session: &Session, troop: Stationed) -> String {
-    let fighters = fighters_in(session, troop.kind, troop.house);
-    let supply = troop
-        .supply
-        .unwrap_or_else(|| troop.kind.full_supply(fighters));
-    let state = words::troop_state(troop.kind, fighters, supply);
-    words::with_range(state, troop.kind, height_of(session, troop.house))
+    format!("{name}, ${price}, {verb} на {range}")
 }
 
 fn height_of(session: &Session, house: usize) -> f32 {
@@ -367,35 +406,16 @@ fn edge_to_cursor(session: &Session, pointer: &Pointer) -> Option<Line> {
         } else {
             LineColor::Forbidden
         },
+        height: 0.0,
     })
 }
 
-/// One outline, or two for a troop that cannot shoot close by.
-fn ranges(session: &Session, kind: TroopKind, house: usize) -> Vec<Line> {
-    let Some(building) = session.ground().house(house) else {
-        return Vec::new();
-    };
-    let range = kind.range(building.height);
-    [*range.start(), *range.end()]
-        .into_iter()
-        .filter(|&distance| distance > 0.0)
-        .map(|distance| Line {
-            points: around(building.footprint.outline(), distance),
-            is_closed: true,
-            color: LineColor::Range,
-        })
-        .collect()
-}
-
-/// Points at this distance from a house: range is measured from its walls.
-fn around(corners: &[Vec2], distance: f32) -> Vec<Vec2> {
-    let point = |index: usize| {
-        let direction = Vec2::from_angle(index as f32 / RANGE_POINTS as f32 * TAU);
-        let along = |corner: &&Vec2| corner.dot(direction);
-        let farthest = corners.iter().max_by(|a, b| along(a).total_cmp(&along(b)));
-        farthest.copied().unwrap_or_default() + direction * distance
-    };
-    (0..RANGE_POINTS).map(point).collect()
+fn reach(session: &Session, kind: TroopKind, house: usize) -> Reach {
+    Reach {
+        kind,
+        house,
+        range: kind.range(height_of(session, house)),
+    }
 }
 
 fn gate_under(session: &Session, pointer: &Pointer) -> Result<Vec2, Refusal> {

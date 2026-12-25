@@ -17,9 +17,10 @@ use crate::person::{Health, Person};
 use crate::walk_map::WalkMap;
 
 pub(crate) use army::Army;
+pub use numbers::height_bonus;
 pub use shooting::BLAST_RADIUS;
-pub use supply::Supply;
 use supply::{Countdown, Stock};
+pub use supply::{Loaded, Supply};
 
 /// Houses smaller than this are too small for soldiers, in square metres.
 pub const SMALLEST_HOUSE: f32 = 50.0;
@@ -67,12 +68,14 @@ impl TroopKind {
 
     /// What a troop of this many fighters has when it comes: shots, or crates of a depot.
     pub fn full_supply(self, fighters: u32) -> Supply {
-        let full = self.supply().whole() * fighters;
-        Supply {
-            left: full,
-            full,
-            is_reloading: false,
-        }
+        Stock::new(self, fighters).supply()
+    }
+
+    /// The same when only so much is left from before.
+    pub fn worn_supply(self, fighters: u32, left: u32) -> Supply {
+        let mut stock = Stock::new(self, fighters);
+        stock.keep(left);
+        stock.supply()
     }
 
     /// How long one zombie needs to storm the house, in seconds.

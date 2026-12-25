@@ -264,6 +264,10 @@ impl DevMenu {
         }
     }
 
+    pub fn offer_new_game(&self, is_offered: bool) {
+        self.new_game.setHidden(!is_offered);
+    }
+
     pub fn toggle(&self) {
         self.plate.setHidden(!self.plate.isHidden());
     }

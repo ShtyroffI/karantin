@@ -371,3 +371,101 @@ fragment float4 blast_fragment(BlastPoint in [[stage_in]],
     float ring = 1.0 - smoothstep(0.05, 0.14, abs(from_center - 0.88));
     return float4(style.ring.rgb, 0.85 * left * ring);
 }
+
+// Must match `RangeStyle` in ranges.rs.
+struct RangeStyle {
+    float2 south_west;
+    float2 extent;
+    float4 colors[5];
+    float fill_opacity;
+    float outline_points;
+};
+
+struct RangePoint {
+    float4 position [[position]];
+    float2 world;
+    // 0 at the south-west corner of the grid, 1 at the north-east one.
+    float2 place;
+};
+
+// Metres kept on both sides of a border. Must match `DEPTH` in ranges.rs.
+constant float RANGE_DEPTH = 16.0;
+constant int RANGE_KINDS = 5;
+
+// Lies on the ground over the whole grid.
+vertex RangePoint range_vertex(uint index [[vertex_id]],
+                               constant Scene &scene [[buffer(1)]],
+                               constant RangeStyle &style [[buffer(2)]]) {
+    float2 corner = QUAD[index];
+    RangePoint out;
+    out.place = float2(corner.x, corner.y * 0.5 + 0.5);
+    out.world = style.south_west + out.place * style.extent;
+    out.position = scene.view_projection * float4(out.world, 0.0, 1.0);
+    return out;
+}
+
+// How many metres inside the range of each kind, and by how much that changes over a pixel.
+struct RangeSample {
+    float metres[5];
+    float per_pixel[5];
+};
+
+static RangeSample range_sample(float2 place, texture2d<float> first, texture2d<float> last) {
+    constexpr sampler smooth(filter::linear, address::clamp_to_edge);
+    float4 four = first.sample(smooth, place) * (2.0 * RANGE_DEPTH) - RANGE_DEPTH;
+    float fifth = last.sample(smooth, place).r * (2.0 * RANGE_DEPTH) - RANGE_DEPTH;
+    float4 four_step = sqrt(dfdx(four) * dfdx(four) + dfdy(four) * dfdy(four));
+    float fifth_step = length(float2(dfdx(fifth), dfdy(fifth)));
+    RangeSample out;
+    for (int kind = 0; kind < RANGE_KINDS; kind++) {
+        out.metres[kind] = kind < 4 ? four[kind] : fifth;
+        // Far from borders nothing changes, and nothing may be divided by zero.
+        out.per_pixel[kind] = max(kind < 4 ? four_step[kind] : fifth_step, 0.001);
+    }
+    return out;
+}
+
+// Lays one colour over those already gathered. `sum` holds colour times opacity.
+static void lay_over(thread float4 &sum, float3 color, float opacity) {
+    sum = float4(color, 1.0) * opacity + sum * (1.0 - opacity);
+}
+
+// Grey outside the arena like the ground below, so that the tint does not widen the arena.
+static float4 range_color(float4 sum, float2 world, constant Scene &scene) {
+    if (sum.a <= 0.0) {
+        discard_fragment();
+    }
+    return float4(arena_shade(sum.rgb / sum.a, world, scene), sum.a);
+}
+
+fragment float4 range_fill_fragment(RangePoint in [[stage_in]],
+                                    constant Scene &scene [[buffer(1)]],
+                                    constant RangeStyle &style [[buffer(2)]],
+                                    texture2d<float> first [[texture(0)]],
+                                    texture2d<float> last [[texture(1)]]) {
+    RangeSample range = range_sample(in.place, first, last);
+    float4 sum = float4(0.0);
+    for (int kind = 0; kind < RANGE_KINDS; kind++) {
+        float covered = saturate(range.metres[kind] / range.per_pixel[kind] + 0.5);
+        lay_over(sum, style.colors[kind].rgb, covered * style.fill_opacity);
+    }
+    return range_color(sum, in.world, scene);
+}
+
+fragment float4 range_outline_fragment(RangePoint in [[stage_in]],
+                                       constant Scene &scene [[buffer(1)]],
+                                       constant RangeStyle &style [[buffer(2)]],
+                                       texture2d<float> first [[texture(0)]],
+                                       texture2d<float> last [[texture(1)]]) {
+    RangeSample range = range_sample(in.place, first, last);
+    float half_width = style.outline_points * scene.picture.z / 2.0;
+    float4 sum = float4(0.0);
+    for (int kind = 0; kind < RANGE_KINDS; kind++) {
+        float pixels = abs(range.metres[kind]) / range.per_pixel[kind];
+        // Where the field is cut off, its change over a pixel says nothing about a border.
+        bool is_cut = abs(range.metres[kind]) > RANGE_DEPTH - 0.5;
+        float covered = is_cut ? 0.0 : saturate(half_width + 0.5 - pixels);
+        lay_over(sum, style.colors[kind].rgb, covered * style.colors[kind].a);
+    }
+    return range_color(sum, in.world, scene);
+}

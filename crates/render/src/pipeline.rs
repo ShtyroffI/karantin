@@ -38,6 +38,10 @@ pub struct Layers {
     pub marked_ground: Layer,
     /// Darkens every pixel at most once, however many shadows overlap there.
     pub shadow: Layer,
+    /// Tint of the ground that troops reach.
+    pub range_fill: Layer,
+    /// The border of that ground, over everything.
+    pub range_outline: Layer,
     /// Hides what is behind it.
     pub standing: Layer,
     /// Painted houses, at the same place as houses that are already drawn.
@@ -73,6 +77,18 @@ impl Layers {
         Ok(Self {
             ground: city("city_fragment", always_visible(device)?)?,
             marked_ground: city("ground_fragment", always_visible(device)?)?,
+            range_fill: layer(
+                "range_vertex",
+                "range_fill_fragment",
+                true,
+                always_visible(device)?,
+            )?,
+            range_outline: layer(
+                "range_vertex",
+                "range_outline_fragment",
+                true,
+                always_visible(device)?,
+            )?,
             standing: Layer {
                 cull: MTLCullMode::Back,
                 ..city("city_fragment", nearest_visible(device)?)?

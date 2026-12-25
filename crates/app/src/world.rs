@@ -146,6 +146,7 @@ fn stationed(troop: &Troop) -> Stationed {
         kind: troop.kind,
         house: troop.house,
         supply: Some(troop.supply()),
+        strength: troop.strength(),
     }
 }
 

@@ -9,7 +9,16 @@ use sim::ground::Ground;
 use crate::prices::{Prices, troop_price, wall_price};
 
 pub(crate) fn worth(ground: &Ground, defences: &Defences) -> u32 {
-    walls_worth(ground, defences) + gates_worth(defences) + troops_worth(ground, defences)
+    total([
+        walls_worth(ground, defences),
+        gates_worth(defences),
+        troops_worth(ground, defences),
+    ])
+}
+
+/// The player may set prices so high that together they do not fit.
+fn total(prices: impl IntoIterator<Item = u32>) -> u32 {
+    prices.into_iter().fold(0, u32::saturating_add)
 }
 
 /// Metres of a wall that the piece has lost.
@@ -28,17 +37,13 @@ fn walls_worth(ground: &Ground, defences: &Defences) -> u32 {
         }
     }
     let mut repairs = lost.into_iter().map(whole_dollars);
-    let zones: u32 = defences
-        .zones
-        .iter()
-        .map(|zone| {
-            let repair: u32 = repairs.by_ref().take(zone.outline().len()).sum();
-            wall_price(ground, edges(zone.outline())).saturating_sub(repair)
-        })
-        .sum();
+    let zones = total(defences.zones.iter().map(|zone| {
+        let repair = total(repairs.by_ref().take(zone.outline().len()));
+        wall_price(ground, edges(zone.outline())).saturating_sub(repair)
+    }));
     let walls = defences.walls.iter().zip(repairs);
     let walls = walls.map(|(&wall, repair)| wall_price(ground, [wall]).saturating_sub(repair));
-    zones + walls.sum::<u32>()
+    total(walls.chain([zones]))
 }
 
 /// Tells whether the piece is a part of this gate.
@@ -60,9 +65,7 @@ fn gates_worth(defences: &Defences) -> u32 {
         }
     }
     let worths = lost.into_iter().map(whole_dollars);
-    worths
-        .map(|repair| Prices::gate().saturating_sub(repair))
-        .sum()
+    total(worths.map(|repair| Prices::gate().saturating_sub(repair)))
 }
 
 /// A refill of everything costs half the price of the troop, a part of it costs less.
@@ -82,7 +85,7 @@ fn troops_worth(ground: &Ground, defences: &Defences) -> u32 {
         // Never more than half the price, so it fits again.
         price - refill.div_ceil(2 * u64::from(full.max(1))) as u32
     };
-    defences.troops.iter().map(worth).sum()
+    total(defences.troops.iter().map(worth))
 }
 
 fn of_kind(defences: &Defences, kind: Barrier) -> impl Iterator<Item = &WornPiece> {
@@ -93,4 +96,14 @@ fn of_kind(defences: &Defences, kind: Barrier) -> impl Iterator<Item = &WornPiec
 /// Rounded up, but not because of a float that misses a whole number by a hair.
 fn whole_dollars(price: f32) -> u32 {
     (price - 1e-3).ceil().max(0.0) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sum_that_does_not_fit_is_the_largest_price() {
+        assert_eq!(total([u32::MAX, 5]), u32::MAX);
+    }
 }

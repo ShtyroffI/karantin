@@ -66,6 +66,44 @@ pub const BLAST_CORE: Vec3 = rgb(0xfff0b0);
 pub const BLAST_FLASH: Vec3 = rgb(0xff8a1f);
 pub const BLAST_RING: Vec3 = rgb(0xffa340);
 
+/// Height of a house in metres and its screen colour, from the lowest step to the highest.
+pub const HEIGHT_STEPS: [(f32, [u8; 3]); 8] = [
+    (4.0, [158, 150, 130]),
+    (7.0, [176, 190, 200]),
+    (10.0, [140, 195, 240]),
+    (15.0, [75, 155, 240]),
+    (22.0, [40, 105, 230]),
+    (32.0, [35, 60, 200]),
+    (50.0, [25, 28, 140]),
+    (100.0, [14, 11, 84]),
+];
+
+/// Colour of a house of this height. Between two steps the screen colours are mixed.
+pub fn height(metres: f32) -> Vec3 {
+    let above = HEIGHT_STEPS.partition_point(|&(step, _)| step <= metres);
+    let (low, low_color) = HEIGHT_STEPS[above.saturating_sub(1)];
+    let (high, high_color) = HEIGHT_STEPS[above.min(HEIGHT_STEPS.len() - 1)];
+    let part = if high > low {
+        (metres - low) / (high - low)
+    } else {
+        0.0
+    };
+    let screen = |color: [u8; 3]| Vec3::from(color.map(f32::from)) / 255.0;
+    let mixed = screen(low_color).lerp(screen(high_color), part);
+    mixed * mixed
+}
+
+/// How far the colour of a range is from the colour of its house towards white.
+const RANGE_LIGHTER: f32 = 0.25;
+
+/// Lighter than the house of the troop.
+pub fn range(kind: TroopKind) -> Vec3 {
+    paint(HousePaint::Troop(kind)).lerp(Vec3::ONE, RANGE_LIGHTER)
+}
+
+/// The outline of the range under the cursor.
+pub const HOVERED_RANGE: Vec4 = see_through(rgb(0xf2f6ff), 0.7);
+
 pub const fn paint(paint: HousePaint) -> Vec3 {
     match paint {
         HousePaint::Troop(TroopKind::Garrison) => rgb(0xd6348c),
@@ -82,7 +120,7 @@ pub const fn paint(paint: HousePaint) -> Vec3 {
 pub const fn line(color: LineColor) -> Vec4 {
     match color {
         LineColor::Zone => see_through(rgb(0xc4f8ff), 0.85),
-        LineColor::Range => see_through(rgb(0xf2f6ff), 0.7),
+        LineColor::Roof => see_through(rgb(0xf7faff), 0.95),
         LineColor::Forbidden => see_through(rgb(0xff6e66), 0.9),
     }
 }
@@ -114,4 +152,38 @@ const fn rgb(hex: u32) -> Vec3 {
 const fn linear(channel: u32) -> f32 {
     let value = channel as f32 / 255.0;
     value * value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen(color: [u8; 3]) -> Vec3 {
+        let value = Vec3::from(color.map(f32::from)) / 255.0;
+        value * value
+    }
+
+    fn is_near(color: Vec3, expected: [u8; 3]) -> bool {
+        color.distance(screen(expected)) < 0.001
+    }
+
+    #[test]
+    fn a_step_of_the_scale_has_exactly_its_colour() {
+        for (metres, color) in HEIGHT_STEPS {
+            assert!(is_near(height(metres), color), "{metres} m");
+        }
+    }
+
+    #[test]
+    fn between_two_steps_the_screen_colours_are_mixed() {
+        let between = height(13.0);
+
+        assert!(is_near(between, [101, 171, 240]), "{between}");
+    }
+
+    #[test]
+    fn beyond_the_ends_of_the_scale_the_colour_stays() {
+        assert_eq!(height(0.0), height(4.0));
+        assert_eq!(height(250.0), height(100.0));
+    }
 }

@@ -1,7 +1,7 @@
 //! Russian words for what the game tells the player.
 
 use game::{Refusal, WAVES, WornWall};
-use sim::troops::{Supply, TroopKind};
+use sim::troops::TroopKind;
 
 pub fn troop_name(kind: TroopKind) -> &'static str {
     match kind {
@@ -13,53 +13,28 @@ pub fn troop_name(kind: TroopKind) -> &'static str {
     }
 }
 
-/// What a troop in a house is and has left: «Гарнизон, 7 бойцов, патроны 60%».
-pub fn troop_state(kind: TroopKind, fighters_in_house: u32, supply: Supply) -> String {
-    if kind == TroopKind::Depot {
-        return depot_state(supply);
-    }
-    let mut parts = vec![troop_name(kind).to_string()];
+/// «Гарнизон, 7 бойцов»: only the garrison has more than one fighter.
+pub fn troop_title(kind: TroopKind, fighters_in_house: u32) -> String {
+    let name = troop_name(kind);
     if kind == TroopKind::Garrison {
-        parts.push(fighters(fighters_in_house));
-    }
-    if supply.left == 0 {
-        parts.push("без патронов".to_string());
+        format!("{name}, {}", fighters(fighters_in_house))
     } else {
-        if supply.is_reloading {
-            parts.push("перезаряжается".to_string());
-        }
-        parts.push(format!("патроны {}%", percent_left(supply)));
+        name.to_string()
     }
-    parts.join(", ")
 }
 
-/// Adds how far a shooter in a house of this height reaches. A depot does not shoot.
-pub fn with_range(tip: String, kind: TroopKind, house_height: f32) -> String {
-    if kind == TroopKind::Depot {
-        return tip;
-    }
+/// How far a troop in a house of this height reaches, and what of it is due to the height.
+pub fn range(kind: TroopKind, house_height: f32) -> String {
     let range = kind.range(house_height);
     let (nearest, farthest) = (*range.start(), *range.end());
+    let bonus = kind.height_bonus(house_height).round();
     if nearest > 0.0 {
-        format!("{tip}, бьёт на {nearest:.0}-{farthest:.0} м")
+        format!("{nearest:.0}-{farthest:.0} м")
+    } else if bonus > 0.0 {
+        format!("{farthest:.0} м, высота +{bonus:.0}")
     } else {
-        format!("{tip}, бьёт на {farthest:.0} м")
+        format!("{farthest:.0} м")
     }
-}
-
-fn depot_state(Supply { left, full, .. }: Supply) -> String {
-    let name = troop_name(TroopKind::Depot);
-    if left == 0 {
-        format!("{name} пуст")
-    } else {
-        format!("{name}, ящиков {left} из {full}")
-    }
-}
-
-/// Rounded down, so that 100 means full, but never 0 while something is left.
-fn percent_left(Supply { left, full, .. }: Supply) -> u64 {
-    let percent = u64::from(left) * 100 / u64::from(full.max(1));
-    percent.max(u64::from(left > 0))
 }
 
 /// «1 боец», «2 бойца», «5 бойцов».
@@ -128,66 +103,16 @@ mod tests {
         assert_eq!(plural(21, ["a", "b", "c"]), "a");
     }
 
-    fn supply(left: u32, full: u32) -> Supply {
-        Supply {
-            left,
-            full,
-            is_reloading: false,
-        }
-    }
-
     #[test]
-    fn a_shooter_tells_its_ammunition_in_percent() {
-        let garrison = |supply| troop_state(TroopKind::Garrison, 7, supply);
-        let reloading = Supply {
-            is_reloading: true,
-            ..supply(3, 5)
-        };
-
-        assert_eq!(garrison(supply(3, 5)), "Гарнизон, 7 бойцов, патроны 60%");
-        assert_eq!(
-            garrison(reloading),
-            "Гарнизон, 7 бойцов, перезаряжается, патроны 60%"
-        );
-        assert_eq!(
-            troop_state(TroopKind::Turret, 1, supply(0, 400)),
-            "Турель, без патронов"
-        );
-    }
-
-    #[test]
-    fn a_percent_is_zero_only_when_empty_and_a_hundred_only_when_full() {
-        let shown = [(1, 400), (399, 400), (400, 400)]
-            .map(|(left, full)| troop_state(TroopKind::Sniper, 1, supply(left, full)));
+    fn a_range_tells_what_the_height_adds() {
+        let farthest = TroopKind::Garrison.farthest().get();
 
         assert_eq!(
-            shown,
-            [
-                "Снайпер, патроны 1%",
-                "Снайпер, патроны 99%",
-                "Снайпер, патроны 100%"
-            ]
+            range(TroopKind::Garrison, 10.0),
+            format!("{} м, высота +8", farthest + 8.0)
         );
-    }
-
-    #[test]
-    fn a_shooter_tells_how_far_it_reaches_from_its_house() {
-        let told = |kind| with_range("Войско".to_string(), kind, 29.0);
-        let farthest = TroopKind::Garrison.range(29.0).end().round();
-
-        assert_eq!(
-            told(TroopKind::Garrison),
-            format!("Войско, бьёт на {farthest} м")
-        );
-        assert_eq!(told(TroopKind::Mortar), "Войско, бьёт на 100-500 м");
-        assert_eq!(told(TroopKind::Depot), "Войско");
-    }
-
-    #[test]
-    fn a_depot_tells_its_crates() {
-        let depot = |supply| troop_state(TroopKind::Depot, 1, supply);
-
-        assert_eq!(depot(supply(23, 40)), "Склад, ящиков 23 из 40");
-        assert_eq!(depot(supply(0, 40)), "Склад пуст");
+        assert_eq!(range(TroopKind::Garrison, 4.0), format!("{farthest} м"));
+        assert_eq!(range(TroopKind::Mortar, 29.0), "100-500 м");
+        assert_eq!(range(TroopKind::Depot, 29.0), "150 м");
     }
 }

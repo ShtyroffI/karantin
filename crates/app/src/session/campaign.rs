@@ -6,7 +6,7 @@ use game::{PER_SURVIVOR, Plan, WAVES, Wave};
 use sim::defences::Defences;
 use sim::ground::Ground;
 
-use super::{Session, Stage};
+use super::{Session, Stage, tallest_house};
 
 /// What a won wave pays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,11 +87,13 @@ impl Session {
         self.wave = wave;
         self.survey = ground.survey(plan.defences(), plan.residents());
         self.coverage = plan.coverage();
+        self.tallest_house = tallest_house(&ground);
         self.ground = ground;
         self.plan = plan;
         self.revision += 1;
         self.stage = Stage::Preparation;
         self.builder.put_away();
+        self.pinned = None;
         self.notice = None;
     }
 }

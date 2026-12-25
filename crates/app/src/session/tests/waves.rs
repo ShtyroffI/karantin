@@ -7,7 +7,6 @@ use sim::defences::{Wear, WornPiece};
 
 use super::*;
 use crate::defence::battle_crowd;
-use crate::session::Mend;
 
 /// Ends the battle with this many healthy people left in a city of this many.
 fn finish(session: &mut Session, healthy: usize, residents: usize, wear: Wear) {
@@ -143,17 +142,20 @@ fn damaged() -> Session {
 }
 
 #[test]
-fn a_click_without_a_tool_mends_the_wall_or_the_house_under_it() {
+fn a_click_without_a_tool_repairs_the_wall_and_the_button_of_the_card_refills() {
     let mut session = damaged();
     let money = session.money();
     let wall = at(-50.0, -97.0);
-    assert!(matches!(session.mend_under(&wall), Some(Mend::Repair(_))));
+    assert_eq!(session.repair_offer(&wall).unwrap().price, 60);
 
     session.click(&wall);
     assert_eq!(session.money(), money - 60);
-    assert_eq!(session.mend_under(&wall), None);
+    assert_eq!(session.repair_offer(&wall), None);
 
+    session.button(HudButton::Refill);
     session.click(&over(LARGE));
+    assert_eq!(session.money(), money - 60, "a click only shows the card");
+    session.button(HudButton::Refill);
     assert_eq!(session.money(), money - 60 - 75);
     assert!(session.plan().defences().wear.troops.is_empty());
 }

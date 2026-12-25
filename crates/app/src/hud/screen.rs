@@ -20,6 +20,12 @@ pub enum BoxStyle {
     TroopsOpen,
     /// The square with the colour of the troop.
     Mark(TroopKind),
+    /// The colour of a house on the scale of heights.
+    Shade([u8; 3]),
+    BarTrack,
+    Bar,
+    /// The bar while it fills up again.
+    BarReload,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

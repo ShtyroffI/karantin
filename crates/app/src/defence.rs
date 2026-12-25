@@ -7,8 +7,7 @@ use std::time::Duration;
 
 use game::WAVES;
 use glam::Vec2;
-use objc2_foundation::NSPoint;
-use render::{BarrierShape, Camera, Dot, DotLook, HousePaint, Line, RenderError};
+use render::{BarrierShape, Camera, Dot, DotLook, HousePaint, Line, Reach, RenderError};
 use sim::city::CityMap;
 use sim::crowd::{Census, Crowd, STEPS_PER_SECOND};
 use winit::dpi::PhysicalPosition;
@@ -33,6 +32,9 @@ struct Sent {
     barriers: Vec<BarrierShape>,
     paints: Vec<(usize, HousePaint)>,
     lines: Vec<Line>,
+    ranges: Vec<Reach>,
+    hovered_range: Option<Reach>,
+    has_heights: bool,
     has_effects: bool,
     /// The standing residents of the preparation.
     has_residents: bool,
@@ -155,12 +157,13 @@ impl DefencePlay {
     fn show(&mut self, frame: Frame, window: &mut GameWindow) -> Result<(), RenderError> {
         let pointer = frame.cursor.and_then(|cursor| self.pointer(window, cursor));
         window.hud.show(presenter::hud_state(&self.session));
-        let tip = pointer.and_then(|at| presenter::tip(&self.session, &at));
-        let place = frame.cursor.map(|cursor| window.points(cursor));
-        let tip = place.zip(tip.as_deref());
+        window.hud.show_legend(presenter::legend(&self.session));
         window
             .hud
-            .show_tip(tip.map(|(at, text)| (NSPoint::new(at.x.into(), at.y.into()), text)));
+            .show_pinned(presenter::pinned_card(&self.session));
+        let tip = pointer.and_then(|at| presenter::tip(&self.session, &at));
+        let place = frame.cursor.map(|cursor| window.ns_point(cursor));
+        window.hud.show_tip(place.zip(tip));
         window.overlay.show_frame_rate(frame.frame_rate);
         self.show_city(pointer.as_ref(), window)
     }
@@ -201,6 +204,21 @@ impl DefencePlay {
             renderer.set_lines(&lines)?;
             self.sent.lines = lines;
         }
+        let ranges = presenter::ranges(&self.session);
+        if self.sent.ranges != ranges {
+            renderer.set_ranges(&ranges)?;
+            self.sent.ranges = ranges;
+        }
+        let hovered_range = presenter::hovered_range(&self.session, pointer);
+        if self.sent.hovered_range != hovered_range {
+            renderer.set_hovered_range(hovered_range.as_ref())?;
+            self.sent.hovered_range = hovered_range;
+        }
+        let shows_heights = self.session.are_heights_shown();
+        if self.sent.has_heights != shows_heights {
+            renderer.show_heights(shows_heights)?;
+            self.sent.has_heights = shows_heights;
+        }
         let effects = self.effects.shown();
         if self.sent.has_effects || !effects.is_empty() {
             renderer.set_effects(&effects)?;
@@ -227,6 +245,8 @@ impl Play for DefencePlay {
     fn open(&mut self, window: &mut GameWindow) -> Result<(), Box<dyn Error>> {
         let arena = self.session.ground().arena();
         window.renderer_mut().set_arena(arena);
+        // The heights of the new arena are still to be shown.
+        self.sent.has_heights = false;
         // The player may have turned the camera, and the arena is looked over from the south.
         let size: Vec2 = window.size_in_points();
         window.camera = Camera::new(self.city.size);
@@ -259,6 +279,10 @@ impl Play for DefencePlay {
 
     fn steps_per_second(&self) -> u32 {
         STEPS_PER_SECOND * self.session.clock.steps_per_moment()
+    }
+
+    fn can_start_over(&self) -> bool {
+        true
     }
 
     fn battle_census(&self) -> Option<Census> {

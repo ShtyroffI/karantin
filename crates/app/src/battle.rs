@@ -5,12 +5,14 @@ use sim::crowd::{Aftermath, Census};
 use sim::troops::{Supply, TroopKind};
 
 /// A troop in a house and what it has left.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stationed {
     pub kind: TroopKind,
     pub house: usize,
     /// `None` until the city tells about the troop: it has all it came with.
     pub supply: Option<Supply>,
+    /// From 1 for an untouched house to 0 for a lost one.
+    pub strength: f32,
 }
 
 impl Stationed {
@@ -19,6 +21,7 @@ impl Stationed {
             kind,
             house,
             supply: None,
+            strength: 1.0,
         }
     }
 

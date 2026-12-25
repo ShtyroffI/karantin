@@ -164,11 +164,34 @@ fn check_magazine(kind: TroopKind, fighters: usize, shots: usize, reload: f32) {
     let first = battle.fight(seconds_to_empty);
     assert_eq!(first.iter().sum::<usize>(), size);
     assert!(longest_pause(&firing_steps(&first)) < 1.0);
-    assert!(battle.supply(HOME).is_reloading);
+    assert!(battle.supply(HOME).is_reloading());
 
     assert_eq!(battle.shots(reload - 0.2), 0, "silent while reloading");
     assert!(battle.shots(1.0) > 0);
-    assert!(!battle.supply(HOME).is_reloading);
+    assert!(!battle.supply(HOME).is_reloading());
+}
+
+#[test]
+fn the_state_of_the_magazine_follows_the_shots_and_the_reload() {
+    let mut battle = besieged(TroopKind::Turret);
+    let magazine = |battle: &Battle| battle.supply(HOME).magazine.unwrap();
+    assert_eq!(battle.shots(6.0), 60);
+    assert_eq!(magazine(&battle).shots, 40);
+    assert_eq!(
+        (magazine(&battle).size, magazine(&battle).reload),
+        (100, None)
+    );
+
+    // The belt is empty after ten seconds, and a new one takes five.
+    battle.fight(4.0 + 2.0 * STEP);
+    let start = magazine(&battle).reload.unwrap();
+    battle.fight(2.5);
+    let later = magazine(&battle).reload.unwrap();
+    assert!((later - start - 0.5).abs() < 0.02, "{start} {later}");
+    battle.fight(2.6);
+    assert_eq!(magazine(&battle).reload, None);
+
+    assert_eq!(besieged(TroopKind::Sniper).supply(HOME).magazine, None);
 }
 
 #[test]
@@ -191,7 +214,7 @@ fn a_sniper_and_a_mortar_shoot_without_pauses() {
     let left: Vec<u32> = (0..1000)
         .map(|_| {
             mortar.step();
-            assert!(!mortar.supply(HOME).is_reloading);
+            assert!(!mortar.supply(HOME).is_reloading());
             mortar.left(HOME)
         })
         .collect();
@@ -209,7 +232,7 @@ fn nobody_in_sight_costs_nothing() {
         assert_eq!(battle.shots(60.0), 0);
         let supply = battle.supply(HOME);
         assert_eq!(supply.left, supply.full, "{kind:?}");
-        assert!(!supply.is_reloading);
+        assert!(!supply.is_reloading());
     }
 }
 
@@ -250,7 +273,7 @@ fn every_shot_is_paid_and_an_empty_troop_is_silent_but_holds() {
         let mut battle = besieged(kind);
         assert_eq!(battle.shots(130.0), full, "hits and misses of {kind:?}");
         assert_eq!(battle.left(HOME), 0);
-        assert!(!battle.supply(HOME).is_reloading);
+        assert!(!battle.supply(HOME).is_reloading());
         assert_eq!(battle.shots(30.0), 0);
         assert!(!battle.army.bury());
         assert_eq!(battle.army.troops()[0].strength(), 1.0);
@@ -388,7 +411,10 @@ fn a_depot_bought_in_battle_revives_an_empty_troop() {
     battle.deploy(TroopKind::Depot, NEAR);
     battle.step();
     assert_eq!(battle.left(HOME), 100);
-    assert!(battle.supply(HOME).is_reloading, "the belt is put in first");
+    assert!(
+        battle.supply(HOME).is_reloading(),
+        "the belt is put in first"
+    );
     assert!(battle.shots(6.0) > 0);
 }
 

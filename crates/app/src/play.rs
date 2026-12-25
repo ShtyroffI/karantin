@@ -24,6 +24,11 @@ pub trait Play {
     /// Lines of the information panel about the controls of this play.
     fn help(&self) -> &'static str;
 
+    /// Tells whether there is a first wave to go back to.
+    fn can_start_over(&self) -> bool {
+        false
+    }
+
     /// Prepares the new window.
     fn open(&mut self, window: &mut GameWindow) -> Result<(), Box<dyn Error>>;
 

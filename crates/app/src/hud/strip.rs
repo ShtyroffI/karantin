@@ -67,7 +67,7 @@ impl Column {
     }
 }
 
-fn height(window: NSSize) -> f64 {
+pub fn height(window: NSSize) -> f64 {
     (window.height * PART_OF_WINDOW)
         .round()
         .max(SMALLEST_HEIGHT)
@@ -106,8 +106,12 @@ pub fn preparation(
     background(screen, window);
     troop_column(screen, troops, shop, true, measure);
     building_column(screen, building, shop, measure);
-    view_column(screen, view, state.are_ranges_shown, measure);
-    repair_column(screen, repair_place(building, view), state, measure);
+    view_column(screen, view, state, measure);
+    let (repair, has_header) = repair_place(building, view);
+    if has_header && (state.repair.is_some() || state.refill.is_some()) {
+        header(screen, repair, "РЕМОНТ", measure);
+    }
+    repair_column(screen, repair, state, measure);
     battle_column(screen, battle, measure);
     money(screen, shop.money, window, measure);
 }
@@ -165,31 +169,48 @@ fn building_column(screen: &mut Screen, column: Column, shop: &ShopState, measur
     }
 }
 
-fn view_column(screen: &mut Screen, column: Column, are_ranges_shown: bool, measure: &Measure) {
+fn view_column(screen: &mut Screen, column: Column, state: &PreparationState, measure: &Measure) {
     header(screen, column, "ВИД", measure);
-    let row = column.row(0);
-    screen.add_button(row, row_style(are_ranges_shown), HudButton::ShowRanges);
-    label(screen, row, INSET, "[C] Дальность", measure);
-}
-
-/// Beside the building where there is room for one more column, otherwise under the view.
-fn repair_place(building: Column, view: Column) -> Column {
-    let left = building.left + building.width + COLUMN_GAP;
-    if left + REPAIR_WIDTH + COLUMN_GAP <= view.left {
-        Column {
-            left,
-            width: REPAIR_WIDTH,
-            ..building
-        }
-    } else {
-        Column {
-            top: view.top + 2.0 * ROW_STEP,
-            ..view
-        }
+    let views = [
+        (
+            HudButton::ShowRanges,
+            "[C] Дальность",
+            state.are_ranges_shown,
+        ),
+        (
+            HudButton::ShowHeights,
+            "[H] Высота",
+            state.are_heights_shown,
+        ),
+    ];
+    for (index, (button, name, is_shown)) in views.into_iter().enumerate() {
+        let row = column.row(index);
+        screen.add_button(row, row_style(is_shown), button);
+        label(screen, row, INSET, name, measure);
     }
 }
 
-/// Only what there is to do is listed, and without any of it there is no column.
+/// Beside the building where there is room for one more column with its header, otherwise right
+/// under the view, where a header would push the buttons into the money.
+fn repair_place(building: Column, view: Column) -> (Column, bool) {
+    let left = building.left + building.width + COLUMN_GAP;
+    if left + REPAIR_WIDTH + COLUMN_GAP <= view.left {
+        let column = Column {
+            left,
+            width: REPAIR_WIDTH,
+            ..building
+        };
+        (column, true)
+    } else {
+        let column = Column {
+            top: view.top + 2.0 * ROW_STEP,
+            ..view
+        };
+        (column, false)
+    }
+}
+
+/// Only what there is to do is listed.
 fn repair_column(screen: &mut Screen, column: Column, state: &PreparationState, measure: &Measure) {
     let actions = [
         (HudButton::RepairAll, "Починить всё", &state.repair),
@@ -199,9 +220,6 @@ fn repair_column(screen: &mut Screen, column: Column, state: &PreparationState, 
         .into_iter()
         .filter_map(|(button, name, price)| Some((button, name, price.as_ref()?)));
     for (index, (button, name, price)) in offered.enumerate() {
-        if index == 0 {
-            header(screen, column, "РЕМОНТ", measure);
-        }
         let row = column.row(index);
         screen.add_button(row, BoxStyle::Button, button);
         label(screen, row, INSET, name, measure);

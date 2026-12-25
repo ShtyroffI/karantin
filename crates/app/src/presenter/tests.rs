@@ -1,7 +1,7 @@
 use sim::barriers::Barrier;
 use sim::crowd::Aftermath;
-use sim::defences::{Wear, WornPiece, edges};
-use sim::troops::Supply;
+use sim::defences::{Wear, WornPiece};
+use sim::troops::{Loaded, Supply};
 use winit::keyboard::KeyCode;
 
 use render::BarrierLook;
@@ -12,9 +12,39 @@ use crate::hud::HudButton;
 use crate::session::tests::{at, draw_zone, over, report, session};
 use crate::test_city::{self, LARGE, SMALL};
 
-/// What a tip says about the range from a house of 10 m.
-fn reach(kind: TroopKind) -> String {
-    format!("бьёт на {} м", kind.range(10.0).end())
+/// The line beside the cursor.
+fn tip(session: &Session, pointer: &Pointer) -> Option<String> {
+    match super::tip(session, pointer)? {
+        Tip::Text(text) => Some(text),
+        Tip::Card(card) => panic!("a card instead of a line: {card:?}"),
+    }
+}
+
+/// The card beside the cursor.
+fn hovered_card(session: &Session, pointer: &Pointer) -> CardState {
+    match super::tip(session, pointer) {
+        Some(Tip::Card(card)) => card,
+        other => panic!("no card: {other:?}"),
+    }
+}
+
+/// The value of this row of a card.
+fn value<'a>(card: &'a CardState, name: &str) -> Option<&'a str> {
+    let row = card.rows.iter().find(|row| row.name == name);
+    row.map(|row| row.value.as_str())
+}
+
+/// What is told about the range from the large house, which is 10 m high.
+fn told_range(kind: TroopKind) -> String {
+    words::range(kind, 10.0)
+}
+
+fn reach_from_large(kind: TroopKind) -> Reach {
+    Reach {
+        kind,
+        house: LARGE,
+        range: kind.range(10.0),
+    }
 }
 
 #[test]
@@ -26,8 +56,8 @@ fn the_tip_of_a_troop_tool_tells_the_price_or_why_not() {
     assert_eq!(
         tip(&session, &allowed),
         Some(format!(
-            "Гарнизон, 8 бойцов, $120, {}",
-            reach(TroopKind::Garrison)
+            "Гарнизон, 8 бойцов, $120, бьёт на {}",
+            told_range(TroopKind::Garrison)
         ))
     );
     assert_eq!(
@@ -48,26 +78,83 @@ fn the_tip_of_a_troop_tool_tells_the_price_or_why_not() {
 }
 
 #[test]
-fn without_a_tool_a_house_with_a_troop_tells_about_it() {
+fn without_a_tool_a_house_with_a_troop_shows_its_card_and_its_range() {
     let mut session = session();
     session.key(KeyCode::Digit2);
     session.click(&over(LARGE));
     session.key(KeyCode::Escape);
+    let mortar = reach_from_large(TroopKind::Mortar);
 
+    let card = hovered_card(&session, &over(LARGE));
+    assert_eq!(card.title, "Миномёт");
+    assert_eq!(card.bar.part, 1.0);
+    assert_eq!(value(&card, "Магазин"), None);
+    assert_eq!(value(&card, "Мины"), Some("12 из 12"));
+    assert_eq!(value(&card, "Дальность"), Some("100-500 м"));
+    assert_eq!(value(&card, "Стоимость"), Some("$200"));
+    assert_eq!(card.refill, None);
     assert_eq!(
-        tip(&session, &over(LARGE)).as_deref(),
-        Some("Миномёт, патроны 100%, бьёт на 100-500 м")
+        hovered_range(&session, Some(&over(LARGE))),
+        Some(mortar.clone())
     );
-    // A mortar has two circles.
-    assert_eq!(lines(&session, Some(&over(LARGE))).len(), 2);
-    assert!(lines(&session, None).is_empty());
+    assert_eq!(hovered_range(&session, None), None);
+    assert!(ranges(&session).is_empty());
 
     session.key(KeyCode::KeyC);
-    assert_eq!(lines(&session, None).len(), 2);
+    assert_eq!(ranges(&session), [mortar]);
     assert_eq!(
         paints(&session, None),
         [(LARGE, HousePaint::Troop(TroopKind::Mortar))]
     );
+}
+
+#[test]
+fn a_pinned_card_stays_and_its_house_is_outlined_at_the_roof() {
+    let mut session = session();
+    session.key(KeyCode::Digit1);
+    session.click(&over(LARGE));
+    session.key(KeyCode::Escape);
+    assert_eq!(pinned_card(&session), None);
+    assert!(lines(&session, None).is_empty());
+
+    session.click(&over(LARGE));
+
+    let card = pinned_card(&session).unwrap();
+    assert_eq!(card.title, "Гарнизон, 8 бойцов");
+    assert_eq!(value(&card, "Магазин"), Some("240 из 240"));
+    assert_eq!(value(&card, "Стрельба"), Some("8 × 51 в минуту"));
+    let [roof] = &lines(&session, None)[..] else {
+        panic!("expected one outline");
+    };
+    assert_eq!((roof.color, roof.height), (LineColor::Roof, 10.0));
+    // The same card is not shown twice.
+    assert_eq!(super::tip(&session, &over(LARGE)), None);
+
+    session.key(KeyCode::Escape);
+    assert!(lines(&session, None).is_empty());
+    session.key(KeyCode::KeyH);
+    assert_eq!(
+        lines(&session, None).len(),
+        1,
+        "it stands out among heights"
+    );
+}
+
+#[test]
+fn the_scale_of_heights_tells_the_tallest_house_of_the_arena_and_the_range_it_gives() {
+    let mut session = session();
+    assert_eq!(legend(&session), None);
+    session.key(KeyCode::KeyH);
+
+    let legend = legend(&session).unwrap();
+
+    assert_eq!(legend.tallest, "самый высокий 10 м");
+    let steps = legend.steps.iter();
+    let told: Vec<_> = steps
+        .map(|step| (step.metres.as_str(), step.bonus.as_str()))
+        .collect();
+    assert_eq!(told[..3], [("4", "+0"), ("7", "+2"), ("10", "+8")]);
+    assert_eq!(told[7], ("100", "+60"));
 }
 
 #[test]
@@ -120,53 +207,6 @@ fn a_zone_too_dear_to_close_is_not_shown_as_allowed() {
         lines(&session, Some(&cursor))[1].color,
         LineColor::Forbidden
     );
-}
-
-#[test]
-fn ranges_keep_their_distance_from_the_walls_of_the_house() {
-    let mut session = session();
-    session.key(KeyCode::Digit2);
-    let house = session.ground().house(LARGE).unwrap().footprint.clone();
-
-    let drawn = lines(&session, Some(&over(LARGE)));
-
-    let range = TroopKind::Mortar.range(10.0);
-    assert_eq!(drawn.len(), 2);
-    for (line, distance) in drawn.iter().zip([*range.start(), *range.end()]) {
-        assert!(line.is_closed);
-        for &point in &line.points {
-            let to_walls = edges(house.outline()).map(|wall| wall.distance(point));
-            let nearest = to_walls.fold(f32::INFINITY, f32::min);
-            assert!((nearest - distance).abs() < 0.01, "{nearest}");
-        }
-    }
-}
-
-/// Checks that the only outline keeps this distance from the walls of the large house.
-fn assert_one_outline(session: &Session, pointer: Option<&Pointer>, distance: f32) {
-    let house = session.ground().house(LARGE).unwrap().footprint.clone();
-    let drawn = lines(session, pointer);
-    assert_eq!(drawn.len(), 1);
-    for &point in &drawn[0].points {
-        let to_walls = edges(house.outline()).map(|wall| wall.distance(point));
-        let nearest = to_walls.fold(f32::INFINITY, f32::min);
-        assert!((nearest - distance).abs() < 0.01, "{nearest}");
-    }
-}
-
-#[test]
-fn every_outline_of_a_garrison_shows_the_range_of_its_house() {
-    let mut session = session();
-    session.key(KeyCode::Digit1);
-    // The house is 10 m high.
-    let farthest = *TroopKind::Garrison.range(10.0).end();
-
-    assert_one_outline(&session, Some(&over(LARGE)), farthest);
-    session.click(&over(LARGE));
-    session.key(KeyCode::Escape);
-    assert_one_outline(&session, Some(&over(LARGE)), farthest);
-    session.key(KeyCode::KeyC);
-    assert_one_outline(&session, None, farthest);
 }
 
 #[test]
@@ -270,7 +310,7 @@ fn crates(left: u32, full: u32) -> Option<Supply> {
     Some(Supply {
         left,
         full,
-        is_reloading: false,
+        magazine: None,
     })
 }
 
@@ -286,20 +326,62 @@ fn battle_with(troops: Vec<Stationed>) -> Session {
 }
 
 #[test]
-fn in_battle_a_house_tells_what_its_troop_has_left_with_a_tool_and_without() {
+fn in_battle_a_house_shows_what_its_troop_has_left_with_a_tool_and_without() {
     let mut session = battle_with(vec![Stationed {
-        supply: crates(3, 5),
+        supply: Some(Supply {
+            left: 300,
+            full: 720,
+            magazine: Some(Loaded {
+                shots: 60,
+                size: 240,
+                reload: None,
+            }),
+        }),
+        strength: 0.504,
         ..Stationed::full(TroopKind::Garrison, LARGE)
     }]);
-    let expected = Some(format!(
-        "Гарнизон, 8 бойцов, патроны 60%, {}",
-        reach(TroopKind::Garrison)
-    ));
 
-    assert_eq!(tip(&session, &over(LARGE)), expected);
+    let card = hovered_card(&session, &over(LARGE));
+    assert_eq!(card.bar.part, 0.25);
+    assert_eq!(value(&card, "Магазин"), Some("60 из 240"));
+    assert_eq!(value(&card, "Патроны"), Some("300 из 720"));
+    assert_eq!(value(&card, "Прочность дома"), Some("51%"));
+    assert_eq!(
+        value(&card, "Дальность"),
+        Some(told_range(TroopKind::Garrison).as_str())
+    );
     session.button(HudButton::OpenTroops);
     session.button(HudButton::Tool(Tool::Troop(TroopKind::Depot)));
-    assert_eq!(tip(&session, &over(LARGE)), expected);
+    assert_eq!(hovered_card(&session, &over(LARGE)), card);
+}
+
+#[test]
+fn the_bar_of_a_reload_grows_to_what_the_last_magazine_will_hold() {
+    let part = |left, passed| {
+        let supply = Supply {
+            left,
+            full: 400,
+            magazine: Some(Loaded {
+                shots: 0,
+                size: 100,
+                reload: Some(passed),
+            }),
+        };
+        let session = battle_with(vec![Stationed {
+            supply: Some(supply),
+            ..Stationed::full(TroopKind::Turret, LARGE)
+        }]);
+        let card = hovered_card(&session, &over(LARGE));
+        assert!(card.bar.is_reloading);
+        assert_eq!(value(&card, "Лента"), Some("перезарядка"));
+        card.bar.part
+    };
+
+    assert_eq!(
+        [part(300, 0.0), part(300, 0.5), part(300, 1.0)],
+        [0.0, 0.5, 1.0]
+    );
+    assert_eq!(part(40, 0.5), 0.2);
 }
 
 #[test]
@@ -322,21 +404,28 @@ fn only_empty_shooters_are_counted_as_out_of_ammunition() {
 }
 
 #[test]
-fn a_depot_is_offered_with_its_price_and_range_and_then_tells_it_is_full() {
+fn a_depot_is_offered_with_its_price_and_range_and_then_counts_its_crates() {
     let mut session = session();
     session.key(KeyCode::Digit5);
+    let depot = reach_from_large(TroopKind::Depot);
 
-    assert_eq!(tip(&session, &over(LARGE)).as_deref(), Some("Склад, $150"));
-    assert_eq!(lines(&session, Some(&over(LARGE))).len(), 1);
+    assert_eq!(
+        tip(&session, &over(LARGE)).as_deref(),
+        Some("Склад, $150, возит на 150 м")
+    );
+    assert_eq!(
+        hovered_range(&session, Some(&over(LARGE))),
+        Some(depot.clone())
+    );
 
     session.click(&over(LARGE));
     session.key(KeyCode::Escape);
-    assert_eq!(
-        tip(&session, &over(LARGE)).as_deref(),
-        Some("Склад, ящиков 40 из 40")
-    );
+    let card = hovered_card(&session, &over(LARGE));
+    assert_eq!(value(&card, "Ящики"), Some("40 из 40"));
+    assert_eq!(value(&card, "Меткость"), None);
+    assert_eq!(value(&card, "Стрельба"), None);
     session.key(KeyCode::KeyC);
-    assert_eq!(lines(&session, None).len(), 1);
+    assert_eq!(ranges(&session), [depot]);
 }
 
 /// A session with a zone being drawn through these corners.
@@ -421,14 +510,17 @@ fn closing_two_corners_is_told_to_be_refused() {
 }
 
 #[test]
-fn in_battle_the_range_is_of_the_troop_the_tip_tells_about() {
+fn in_battle_the_range_is_of_the_troop_the_card_tells_about() {
     let mut session = battle_with(vec![Stationed::full(TroopKind::Garrison, LARGE)]);
-    let without_a_tool = lines(&session, Some(&over(LARGE)));
     session.button(HudButton::OpenTroops);
     session.button(HudButton::Tool(Tool::Troop(TroopKind::Mortar)));
 
-    assert!(tip(&session, &over(LARGE)).unwrap().starts_with("Гарнизон"));
-    assert_eq!(lines(&session, Some(&over(LARGE))), without_a_tool);
+    let card = hovered_card(&session, &over(LARGE));
+    assert_eq!(card.kind, TroopKind::Garrison);
+    assert_eq!(
+        hovered_range(&session, Some(&over(LARGE))),
+        Some(reach_from_large(TroopKind::Garrison))
+    );
 }
 
 #[test]
@@ -439,8 +531,10 @@ fn before_the_battle_an_occupied_house_shows_the_range_of_the_tool() {
     session.key(KeyCode::Digit2);
 
     assert_eq!(tip(&session, &over(LARGE)).as_deref(), Some("Дом занят"));
-    // A mortar has two circles, the garrison in the house only one.
-    assert_eq!(lines(&session, Some(&over(LARGE))).len(), 2);
+    assert_eq!(
+        hovered_range(&session, Some(&over(LARGE))),
+        Some(reach_from_large(TroopKind::Mortar))
+    );
 }
 
 /// A second wave with a wall 40% strong and an empty turret.
@@ -491,13 +585,10 @@ fn worn_things_tell_their_price_and_look_worn() {
         tip(&session, &at(-7.0, -99.0)).as_deref(),
         Some("Стена, прочность 40%, починить $4")
     );
-    assert_eq!(
-        tip(&session, &over(LARGE)),
-        Some(format!(
-            "Турель, без патронов, {}, пополнить $75",
-            reach(TroopKind::Turret)
-        ))
-    );
+    let card = hovered_card(&session, &over(LARGE));
+    assert_eq!(value(&card, "Патроны"), Some("0 из 400"));
+    assert_eq!(card.bar.part, 0.0);
+    assert_eq!(card.refill.unwrap().text, "$75");
     let [wall] = barriers(&session, None)[..] else {
         panic!("expected one piece");
     };
@@ -532,11 +623,6 @@ fn a_mending_dearer_than_the_money_left_says_so() {
         tip(&session, &at(-7.0, -99.0)).as_deref(),
         Some("Стена, прочность 40%, починить $4, не хватает денег")
     );
-    assert_eq!(
-        tip(&session, &over(LARGE)),
-        Some(format!(
-            "Турель, без патронов, {}, пополнить $75, не хватает денег",
-            reach(TroopKind::Turret)
-        ))
-    );
+    let refill = hovered_card(&session, &over(LARGE)).refill;
+    assert!(!refill.unwrap().is_affordable);
 }
