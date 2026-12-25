@@ -35,7 +35,7 @@ impl Session {
             Stage::Result(_, outcome) if outcome.is_victory => {
                 self.wave().reward().map(|for_wave| Reward {
                     for_wave,
-                    for_survivors: outcome.saved as u32 * PER_SURVIVOR,
+                    for_survivors: outcome.saved as u32 * PER_SURVIVOR.whole(),
                 })
             }
             _ => None,

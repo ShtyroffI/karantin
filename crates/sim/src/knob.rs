@@ -5,14 +5,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 // shortcut: one value for the whole program, give every crowd its own when two battles with
 // different numbers have to run at once.
 pub struct Knob {
-    start: f32,
+    start: AtomicU32,
     bits: AtomicU32,
 }
 
 impl Knob {
     pub const fn new(start: f32) -> Self {
         Self {
-            start,
+            start: AtomicU32::new(start.to_bits()),
             bits: AtomicU32::new(start.to_bits()),
         }
     }
@@ -25,8 +25,20 @@ impl Knob {
         self.bits.store(value.to_bits(), Ordering::Relaxed);
     }
 
+    /// For numbers that are only counted in whole ones.
+    pub fn whole(&self) -> u32 {
+        self.get() as u32
+    }
+
+    /// The number to begin with, and to come back to.
+    pub fn start_with(&self, value: f32) {
+        self.start.store(value.to_bits(), Ordering::Relaxed);
+        self.reset();
+    }
+
     pub fn reset(&self) {
-        self.set(self.start);
+        self.bits
+            .store(self.start.load(Ordering::Relaxed), Ordering::Relaxed);
     }
 }
 
@@ -41,5 +53,11 @@ mod tests {
         assert_eq!(knob.get(), 0.7);
         knob.reset();
         assert_eq!(knob.get(), 0.45);
+
+        knob.start_with(30.0);
+        knob.set(7.9);
+        assert_eq!(knob.whole(), 7);
+        knob.reset();
+        assert_eq!(knob.whole(), 30);
     }
 }

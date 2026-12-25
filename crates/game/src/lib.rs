@@ -2,7 +2,7 @@
 
 mod outcome;
 mod plan;
-mod prices;
+pub mod prices;
 mod refusal;
 mod repair;
 mod tool;

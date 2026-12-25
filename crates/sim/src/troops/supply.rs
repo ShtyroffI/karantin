@@ -53,10 +53,10 @@ impl Stock {
     pub fn new(kind: TroopKind, fighters: u32) -> Self {
         let numbers = kind.numbers();
         let full = kind.full_supply(fighters).full;
-        let magazine = numbers.magazine.map(|magazine| Magazine {
-            size: magazine.shots * fighters,
-            loaded: full.min(magazine.shots * fighters),
-            reload_seconds: magazine.reload_seconds,
+        let magazine = numbers.magazine.as_ref().map(|magazine| Magazine {
+            size: magazine.shots.whole() * fighters,
+            loaded: full.min(magazine.shots.whole() * fighters),
+            reload_seconds: magazine.reload_seconds.get(),
             reload: Countdown::default(),
             lull: Countdown::default(),
         });

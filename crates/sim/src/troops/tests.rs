@@ -172,8 +172,8 @@ fn check_magazine(kind: TroopKind, fighters: usize, shots: usize, reload: f32) {
 }
 
 #[test]
-fn a_garrison_reloads_after_eight_shots_of_each_fighter() {
-    check_magazine(TroopKind::Garrison, 8, 8, 6.0);
+fn a_garrison_reloads_after_thirty_shots_of_each_fighter() {
+    check_magazine(TroopKind::Garrison, 8, 30, 6.0);
 }
 
 #[test]
@@ -241,14 +241,14 @@ fn every_kind_starts_with_its_own_supply() {
         supply.full
     };
 
-    assert_eq!(TroopKind::ALL.map(full), [3 * 8 * 8, 12, 40, 4 * 100, 40]);
+    assert_eq!(TroopKind::ALL.map(full), [8 * 3 * 30, 12, 40, 4 * 100, 40]);
 }
 
 #[test]
 fn every_shot_is_paid_and_an_empty_troop_is_silent_but_holds() {
-    for (kind, full) in [(TroopKind::Garrison, 192), (TroopKind::Sniper, 40)] {
+    for (kind, full) in [(TroopKind::Garrison, 720), (TroopKind::Sniper, 40)] {
         let mut battle = besieged(kind);
-        assert_eq!(battle.shots(90.0), full, "hits and misses of {kind:?}");
+        assert_eq!(battle.shots(130.0), full, "hits and misses of {kind:?}");
         assert_eq!(battle.left(HOME), 0);
         assert!(!battle.supply(HOME).is_reloading);
         assert_eq!(battle.shots(30.0), 0);
@@ -280,7 +280,7 @@ fn a_crate_holds_a_magazine_for_five_or_a_quarter_of_the_supply() {
         battle.left(HOME)
     };
 
-    assert_eq!(brought(TroopKind::Garrison), 40);
+    assert_eq!(brought(TroopKind::Garrison), 5 * 30);
     assert_eq!(brought(TroopKind::Turret), 100);
     assert_eq!(brought(TroopKind::Sniper), 10);
     assert_eq!(brought(TroopKind::Mortar), 3);

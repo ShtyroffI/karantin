@@ -67,7 +67,7 @@ impl TroopKind {
 
     /// What a troop of this many fighters has when it comes: shots, or crates of a depot.
     pub fn full_supply(self, fighters: u32) -> Supply {
-        let full = self.numbers().supply * fighters;
+        let full = self.supply().whole() * fighters;
         Supply {
             left: full,
             full,

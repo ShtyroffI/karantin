@@ -1,5 +1,6 @@
 //! Loads the city and starts the game.
 
+mod balance;
 mod battle;
 mod builder;
 mod controls;
@@ -44,7 +45,7 @@ const NIZHNY_CENTER: &str = include_str!("../../../assets/maps/nizhny.ron");
 /// Measurements always see the same crowd and the same outbreak, one of the fastest.
 const MEASURED_SEED: u64 = 5;
 /// The same for the battle. With most seeds the troops put the outbreak down or lose at once.
-const MEASURED_BATTLE_SEED: u64 = 57;
+const MEASURED_BATTLE_SEED: u64 = 8;
 const MEASURED_TIME: Duration = Duration::from_secs(10);
 /// By this time the outbreak is in full swing, and the city needs the most work.
 const STEPS_BEFORE_MEASUREMENT: u32 = 180 * STEPS_PER_SECOND;
@@ -53,6 +54,7 @@ const STEPS_BEFORE_BATTLE_MEASUREMENT: u32 = 140 * STEPS_PER_SECOND;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let options = Options::read(std::env::args().skip(1))?;
+    balance::load()?;
     let city: Arc<CityMap> = Arc::new(ron::from_str(NIZHNY_CENTER)?);
     let play = prepare(&options, &city);
     let measure_for = options.mode.is_measurement().then_some(MEASURED_TIME);

@@ -72,7 +72,7 @@ pub fn tip(session: &Session, pointer: &Pointer) -> Option<String> {
             })
         }
         Some(Tool::Gate) => Some(match gate_under(session, pointer) {
-            Ok(_) if session.money() >= Prices::GATE => format!("Ворота, ${}", Prices::GATE),
+            Ok(_) if session.money() >= Prices::gate() => format!("Ворота, ${}", Prices::gate()),
             Ok(_) => words::refusal(Refusal::NoMoney).to_string(),
             Err(refusal) => words::refusal(refusal).to_string(),
         }),
@@ -247,8 +247,8 @@ fn shop(session: &Session) -> ShopState {
         };
         (Tool::Troop(kind), price(text, lowest))
     });
-    let metre = Prices::METRE_OF_WALL;
-    let gate = Prices::GATE;
+    let metre = Prices::metre_of_wall();
+    let gate = Prices::gate();
     let buildings = [
         (Tool::Zone, price(format!("${metre}/м"), metre)),
         (Tool::Wall, price(format!("${metre}/м"), metre)),

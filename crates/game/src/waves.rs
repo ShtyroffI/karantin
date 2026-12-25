@@ -7,7 +7,7 @@ pub const BUDGET: u32 = 2000;
 /// The same for the menu of the developer.
 pub static START_MONEY: Knob = Knob::new(BUDGET as f32);
 /// Paid for each survivor of a won wave.
-pub const PER_SURVIVOR: u32 = 1;
+pub static PER_SURVIVOR: Knob = Knob::new(1.0);
 
 pub struct Wave {
     /// Of the arena, in square metres.
@@ -42,10 +42,10 @@ pub static WAVES: [Wave; 3] = [
 
 impl Wave {
     pub fn residents(&self) -> usize {
-        self.residents.get() as usize
+        self.residents.whole() as usize
     }
 
     pub fn reward(&self) -> Option<u32> {
-        self.reward.as_ref().map(|reward| reward.get() as u32)
+        self.reward.as_ref().map(Knob::whole)
     }
 }

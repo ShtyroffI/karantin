@@ -24,7 +24,7 @@ fn walls_worth(ground: &Ground, defences: &Defences) -> u32 {
     // pieces of their own, so their repairs add up.
     for worn in of_kind(defences, Barrier::Wall) {
         if let Some(wall) = all.iter().position(|&edge| worn.lies_on(edge)) {
-            lost[wall] += lost_metres(ground, worn) * Prices::METRE_OF_WALL as f32;
+            lost[wall] += lost_metres(ground, worn) * Prices::metre_of_wall() as f32;
         }
     }
     let mut repairs = lost.into_iter().map(whole_dollars);
@@ -56,12 +56,12 @@ fn gates_worth(defences: &Defences) -> u32 {
             .position(|&gate| is_of_gate(worn, gate));
         if let Some(gate) = gate {
             let share = worn.edge.length() / GATE_LENGTH;
-            lost[gate] += (1.0 - worn.strength) * share * Prices::GATE as f32;
+            lost[gate] += (1.0 - worn.strength) * share * Prices::gate() as f32;
         }
     }
     let worths = lost.into_iter().map(whole_dollars);
     worths
-        .map(|repair| Prices::GATE.saturating_sub(repair))
+        .map(|repair| Prices::gate().saturating_sub(repair))
         .sum()
 }
 

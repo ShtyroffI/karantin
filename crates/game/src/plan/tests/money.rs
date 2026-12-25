@@ -47,8 +47,8 @@ fn after_battle(plan: &Plan, wear: Wear, money: u32) -> Plan {
     Plan::with_money(plan.ground.clone(), plan.residents.clone(), defences, money)
 }
 
-/// The garrison of the large house has 8 fighters: $120 and 192 shots.
-const SHOTS: u32 = 192;
+/// The garrison of the large house has 8 fighters: $120 and 720 shots.
+const SHOTS: u32 = 720;
 
 #[test]
 fn the_player_keeps_the_money_left_and_the_reward_into_the_next_wave() {
