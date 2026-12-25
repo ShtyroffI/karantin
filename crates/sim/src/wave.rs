@@ -107,6 +107,11 @@ impl Wave {
         self.run_on(map, walker, most_cells, &|_, _| true)
     }
 
+    /// Tells whether the way from this cell to a start is known already.
+    pub fn has_come_to(&self, cell: usize) -> bool {
+        !self.distances.get(cell).is_none()
+    }
+
     pub fn reached(&self) -> impl Iterator<Item = usize> + Clone {
         self.reached.iter()
     }
@@ -360,6 +365,21 @@ mod tests {
 
         assert!(pauses > 10, "{pauses}");
         assert_eq!(whole.distances, parts.distances);
+    }
+
+    #[test]
+    fn a_wave_stopped_early_leads_all_whom_it_has_come_to() {
+        let map = WalkMap::new(&empty_city(400.0), Arena::everywhere());
+        let mut wave = Wave::new(&map);
+        let start = Vec2::new(-101.0, 1.0);
+        let waiting = cell(&map, 1.0, 41.0);
+        wave.start_far([map.open_cell_at(start).unwrap()].into_iter());
+        while !wave.has_come_to(waiting) {
+            assert!(!wave.continue_far(&map, Walker::Healthy, 100));
+        }
+
+        assert!(!wave.has_come_to(cell(&map, 151.0, 1.0)));
+        assert!(walk(&map, &wave, Vec2::new(1.0, 41.0)).distance(start) < 3.0);
     }
 
     #[test]

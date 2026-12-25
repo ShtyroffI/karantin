@@ -521,6 +521,40 @@ fn zombies_know_the_way_to_the_last_survivors() {
 }
 
 #[test]
+fn a_horde_soon_turns_after_a_far_survivor_who_has_moved() {
+    // Millions of cells, and the whole of them would take a search five seconds.
+    let city = empty_city(3600.0);
+    let zombies = [Vec2::ZERO, Vec2::new(0.0, 5.0)];
+    let mut crowd = scene(
+        &city,
+        &Defences::default(),
+        &[Vec2::new(150.0, 0.0)],
+        &zombies,
+    );
+    walk_for(&mut crowd, 1);
+    assert!(crowd.people[1].ground().x > 1.0);
+
+    crowd.people[0].position.x = -150.0;
+    walk_for(&mut crowd, 1);
+    let before = crowd.people[1].ground().x;
+    walk_for(&mut crowd, 1);
+
+    assert!(crowd.people[1].ground().x < before);
+}
+
+#[test]
+fn every_zombie_marches_to_far_survivors_at_its_own_speed() {
+    let zombies = [Vec2::ZERO, Vec2::new(0.0, 20.0)];
+    let far = [Vec2::new(250.0, 10.0)];
+    let mut crowd = scene(&empty_city(600.0), &Defences::default(), &far, &zombies);
+    crowd.people[2].running_speed /= 2.0;
+    walk_for(&mut crowd, 4);
+
+    let [fast, slow] = [1, 2].map(|index| crowd.people[index].ground().x);
+    assert!(slow > 5.0 && fast > 1.5 * slow, "{fast} {slow}");
+}
+
+#[test]
 fn the_same_seed_gives_the_same_crowd_with_zombies() {
     let lived = || {
         let mut crowd = crowd(&city(), 300, 7);

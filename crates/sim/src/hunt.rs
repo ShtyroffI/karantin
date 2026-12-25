@@ -17,9 +17,11 @@ const SIGHT: f32 = 60.0;
 /// are no danger to each other. In metres.
 const HUNT_REACH: f32 = 100.0;
 
-/// Zombies always know the way to the nearest survivor, however far. That way crosses the whole
-/// map, so it is found over many steps, this many cells in each.
-const SCENT_CELLS_PER_STEP: usize = 8_000;
+/// Zombies always know the way to the nearest survivor, however far. That way may cross the
+/// whole map, so it is found over many steps, this many cells in each. In the largest arena that
+/// takes under three seconds. A walking survivor is still in sight of the old place by then, and
+/// a horde that has come there does not have to wait.
+const SCENT_CELLS_PER_STEP: usize = 32_000;
 
 pub struct Hunt {
     sees_zombie: Sight,
@@ -175,12 +177,20 @@ impl Ways {
 }
 
 impl Scent {
-    /// Brings the ways to far survivors a little closer to the truth.
+    /// Brings the ways to far survivors a little closer to the truth. They are ready soon after
+    /// all the infected have one: a search over the whole map takes so long that a horde would
+    /// gather where its prey was before, wait there and rush on.
     fn follow(&mut self, map: &WalkMap, people: &[Person]) {
+        // Asked before the wave goes on, so that it also covers the cells around the last of them.
+        let is_enough = people
+            .iter()
+            .filter(|person| matches!(person.health, Health::Zombie | Health::Bitten))
+            .filter_map(|person| map.open_cell_at(person.ground()))
+            .all(|cell| self.growing.has_come_to(cell));
         let is_done = self
             .growing
             .continue_far(map, Walker::Breaker, SCENT_CELLS_PER_STEP);
-        if is_done {
+        if is_done || is_enough {
             std::mem::swap(&mut self.known, &mut self.growing);
             let survivors = places_of(Health::Healthy, people);
             let cells = survivors.filter_map(|point| map.open_cell_at(point));

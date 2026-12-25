@@ -2,7 +2,7 @@
 
 use glam::Vec2;
 
-use super::{Crowd, Deed, STEP_TIME};
+use super::{Crowd, Deed};
 use crate::grid::CELL;
 use crate::knob::Knob;
 use crate::person::{Health, Person};
@@ -10,9 +10,9 @@ use crate::walk_map::Walker;
 
 /// How many times faster zombies run than before the bite.
 pub static ZOMBIE_HASTE: Knob = Knob::new(1.25);
-/// All zombies march to far survivors at one speed, so that they stay a horde.
-/// Metres per second of city time for a haste of 1.
-const ZOMBIE_MARCH: f32 = 2.0;
+/// Zombies march to far survivors at this part of their running speed. Everyone has their own,
+/// so that a horde stretches out.
+const MARCH_PACE: f32 = 2.0 / 3.0;
 /// Zombies reach this far, in metres. More than people keep apart, or a push would save them.
 const BITE_REACH: f32 = 1.6;
 /// Closer than this zombies run straight at people, in metres.
@@ -29,9 +29,8 @@ impl Crowd {
     /// Runs to the people in sight and bites them. Breaks walls and storms houses with soldiers
     /// on the way. Without prey in sight marches to the nearest survivors, however far.
     pub(super) fn hunting_step(&self, person: &Person) -> (Vec2, Option<Deed>) {
-        let haste = ZOMBIE_HASTE.get();
         let position = person.ground();
-        let run = person.running_speed * haste;
+        let run = person.running_speed * ZOMBIE_HASTE.get();
         if self.hunt.sees_people(position) {
             if let Some(victim) = self.nearest_healthy(position) {
                 let victim_place = self.people[victim].ground();
@@ -48,7 +47,7 @@ impl Crowd {
         let to_far = || cell.and_then(|cell| self.hunt.way_to_survivors(&self.map, cell));
         let step = to_prey
             .map(|direction| direction * run)
-            .or_else(|| to_far().map(|direction| direction * haste * ZOMBIE_MARCH * STEP_TIME));
+            .or_else(|| to_far().map(|direction| direction * run * MARCH_PACE));
         if let Some(step) = step {
             let piece = self.piece_ahead(position, step.normalize_or_zero());
             return (step, piece.map(Deed::Break));
